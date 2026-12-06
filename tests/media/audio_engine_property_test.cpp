@@ -13,6 +13,31 @@ namespace palmier::media {
 using namespace palmier::media::
     testsupport_audioenginepropertytest;  // NOLINT(google-build-using-namespace)
 
+TEST(AudioEngine, SourcePathChangeRecoversFailedAudioAndReplacesResidentAudio) {
+    EngineFixture fixture;
+    const MediaAssetRef original{Uuid::generateV4(), "synthetic://missing"};
+    const auto quiet = fixture.library.add(AssetScript{.level = 0.25f});
+    const auto loud = fixture.library.add(AssetScript{.level = 0.5f});
+    addAudioClip(fixture.project, original, Duration::zero(), Duration::fromSeconds(1.0),
+                 /*gain=*/1.0, /*muted=*/false);
+    auto engine = fixture.engine();
+
+    const auto expectLevel = [&](float expected) {
+        const auto mixed =
+            engine->renderRange(fixture.project, Duration::zero(), Duration::fromMilliseconds(20));
+        ASSERT_TRUE(mixed.isOk()) << mixed.error().toString();
+        EXPECT_NEAR(peak(mixed.value().samples()), expected, 1e-5f);
+    };
+    expectLevel(0.0f);
+    ASSERT_EQ(engine->errors().size(), 1u);
+
+    auto& assetRef = fixture.project.tracks.front().clips.front().assetRef;
+    assetRef.sourcePath = quiet.sourcePath;
+    expectLevel(0.25f);
+    assetRef.sourcePath = loud.sourcePath;
+    expectLevel(0.5f);
+}
+
 // ---------------------------------------------------------------------------
 // Property 27
 // ---------------------------------------------------------------------------

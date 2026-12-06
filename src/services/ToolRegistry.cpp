@@ -114,6 +114,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeSetProjectSettingsTool(session));
     registry.add(detail::makeMediaImportTool(session, std::move(hooks.importMedia)));
     registry.add(detail::makeMediaListTool(session, std::move(hooks.listMedia)));
+    registry.add(detail::makeMediaRelinkTool(session, std::move(hooks.relinkMedia)));
     registry.add(detail::makeMediaSetTagsTool(session));
     registry.add(detail::makeAddTrackTool(session));
     registry.add(detail::makeRemoveTrackTool(session));
@@ -154,6 +155,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeRemoveCaptionCueTool(session));
     registry.add(detail::makeUndoTool(session));
     registry.add(detail::makeRedoTool(session));
+    registry.add(detail::makeApplyBatchTool(session, registry));
     registry.add(detail::makeGenerateTool(session, std::move(hooks.generate)));
     registry.add(detail::makeListModelsTool(session, std::move(hooks.listModels)));
     registry.add(

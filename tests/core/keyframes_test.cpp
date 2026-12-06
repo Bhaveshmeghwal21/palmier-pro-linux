@@ -13,6 +13,7 @@
 //   * Outside the keyframed span the nearest value holds, so a property never falls to an implied
 //     zero beyond the last keyframe.
 
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -81,8 +82,10 @@ TEST(AnimatablePropertyNames, AnUnknownNameIsRefusedRatherThanDefaulted) {
     // on none at all, with no error to show for it.
     EXPECT_FALSE(parseAnimatableProperty("temperature").has_value());
     EXPECT_FALSE(parseAnimatableProperty("").has_value());
-    EXPECT_FALSE(parseInterpolation("bezier").has_value());
-    EXPECT_TRUE(parseInterpolation("smooth").has_value());
+    EXPECT_FALSE(parseInterpolation("unknown").has_value());
+    EXPECT_EQ(parseInterpolation("smooth"), Interpolation::Smooth);
+    EXPECT_EQ(parseInterpolation("hold"), Interpolation::Hold);
+    EXPECT_EQ(parseInterpolation("bezier"), Interpolation::Bezier);
 }
 
 // --- evaluation ------------------------------------------------------------
@@ -143,6 +146,50 @@ TEST(EvaluateKeyframeTrack, TheSegmentsShapeComesFromItsEarlierKeyframe) {
     EXPECT_NEAR(evaluateKeyframeTrack(track, Duration::fromSeconds(0.5)).value_or(-1.0), 0.15625,
                 1e-9);
     EXPECT_NEAR(evaluateKeyframeTrack(track, Duration::fromSeconds(3.0)).value_or(-1.0), 1.5, 1e-9);
+}
+
+TEST(EvaluateKeyframeTrack, HoldChangesValueAtTheNextKeyframe) {
+    const KeyframeTrack track = trackOf(
+        AnimatableProperty::Scale, {kf(0.0, 0.5, Interpolation::Hold), kf(2.0, 1.0), kf(4.0, 2.0)});
+    const auto at = [&](Duration position) {
+        return evaluateKeyframeTrack(track, position).value_or(-1.0);
+    };
+    EXPECT_DOUBLE_EQ(at(Duration::fromNanoseconds(1'999'999'999)), 0.5);
+    EXPECT_DOUBLE_EQ(at(Duration::fromSeconds(2.0)), 1.0);
+    EXPECT_DOUBLE_EQ(at(Duration::fromSeconds(3.0)), 1.5);
+}
+
+TEST(EvaluateKeyframeTrack, BezierSolvesForTimeBeforeSamplingValue) {
+    const Keyframe start{Duration::zero(), 0.0, Interpolation::Bezier,
+                         BezierControlPoints{0.0, 1.0, 0.0, 1.0}};
+    const KeyframeTrack track = trackOf(AnimatableProperty::Scale, {start, kf(8.0, 1.0)});
+    // At elapsed 1/8, x(u) = u^3 yields u = 1/2 and y(u) = 1 - (1-u)^3 = 7/8.
+    EXPECT_NEAR(evaluateKeyframeTrack(track, Duration::fromSeconds(1.0)).value_or(-1.0), 0.875,
+                1e-9);
+}
+
+TEST(EvaluateKeyframeTrack, BezierCanOvershootTheSegmentValues) {
+    const Keyframe start{Duration::zero(), 0.0, Interpolation::Bezier,
+                         BezierControlPoints{0.25, 2.0, 0.75, 2.0}};
+    const KeyframeTrack track = trackOf(AnimatableProperty::Scale, {start, kf(2.0, 1.0)});
+    EXPECT_NEAR(evaluateKeyframeTrack(track, Duration::fromSeconds(1.0)).value_or(-1.0), 1.625,
+                1e-9);
+}
+
+TEST(EvaluateKeyframeTrack, BezierKeepsTheMidpointWithHorizontalTimeTangent) {
+    const Keyframe start{Duration::zero(), 0.0, Interpolation::Bezier,
+                         BezierControlPoints{1.0, 0.0, 0.0, 0.0}};
+    const KeyframeTrack track = trackOf(AnimatableProperty::Scale, {start, kf(2.0, 1.0)});
+    EXPECT_DOUBLE_EQ(evaluateKeyframeTrack(track, Duration::fromSeconds(1.0)).value_or(-1.0),
+                     0.125);
+}
+
+TEST(BezierControlPoints, TimeHandlesStayInTheSegmentAndValueHandlesAreFinite) {
+    EXPECT_TRUE((BezierControlPoints{1.0, -2.0, 0.0, 2.0}.isValid()));
+    EXPECT_FALSE((BezierControlPoints{-0.1, 0.0, 1.0, 1.0}.isValid()));
+    EXPECT_FALSE((BezierControlPoints{0.0, 0.0, 1.1, 1.0}.isValid()));
+    EXPECT_FALSE(
+        (BezierControlPoints{0.0, std::numeric_limits<double>::infinity(), 1.0, 1.0}.isValid()));
 }
 
 TEST(EvaluateProperty, AnUnkeyframedPropertyKeepsItsFallback) {
@@ -262,6 +309,23 @@ TEST(SetKeyframesCommand, RevertBeforeASuccessfulApplyIsRefused) {
     const Result<void> reverted = command.revert(project);
     ASSERT_TRUE(reverted.isError());
     EXPECT_EQ(reverted.error().code(), ErrorCode::FailedPrecondition);
+}
+
+TEST(SetKeyframesCommand, InvalidBezierDoesNotReplaceExistingAnimation) {
+    ClipId id{};
+    Project project = projectWithAnimatedClip(id);
+    const Keyframe original = kf(0.0, 0.2, Interpolation::Hold);
+    ASSERT_TRUE(
+        SetKeyframesCommand(id, AnimatableProperty::Opacity, {original}).apply(project).isOk());
+
+    const Keyframe invalid{Duration::zero(), 0.4, Interpolation::Bezier,
+                           BezierControlPoints{0.0, 0.0, 1.1, 1.0}};
+    const auto result =
+        SetKeyframesCommand(id, AnimatableProperty::Opacity, {invalid}).apply(project);
+    ASSERT_TRUE(result.isError());
+    EXPECT_EQ(result.error().code(), ErrorCode::InvalidArgument);
+    EXPECT_EQ(project.tracks.front().clips.front().keyframes.front().keyframes,
+              (std::vector<Keyframe>{original}));
 }
 
 }  // namespace

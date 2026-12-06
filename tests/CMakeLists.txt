@@ -1986,6 +1986,7 @@ palmier_register_test(palmier_services_media_import_tests)
 # ---------------------------------------------------------------------------
 add_executable(palmier_services_session_tools_tests
     services/session_media_track_tools_test.cpp
+    services/media_relink_tools_test.cpp
     services/timeline_track_tools_property_test.cpp
     services/timeline_marker_tools_test.cpp
     ${PALMIER_TOOL_SURFACE_SOURCES}
@@ -2538,6 +2539,7 @@ if(TARGET Qt6::Widgets)
         Palmier::ui_gateway
         Palmier::ui_project_file_actions
         Palmier::app_composition
+        Palmier::ui_image_encoder
         Palmier::ui_text_rasterizer
         Qt6::Core
         Qt6::Gui

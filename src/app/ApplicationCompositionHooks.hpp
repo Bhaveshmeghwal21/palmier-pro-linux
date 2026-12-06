@@ -59,6 +59,9 @@ namespace palmier::app::detail {
 /// Reports `feature` as unconfigured without performing any network activity.
 [[nodiscard]] Error offlineError(const char* feature);
 
+[[nodiscard]] Result<void> checkReplacementDecodes(const std::filesystem::path& path,
+                                                   const media::MediaInfo& info);
+
 class OfflineAuthBackend final : public services::AuthBackend {
 public:
     [[nodiscard]] Result<services::BackendSession> authenticate(
@@ -94,9 +97,9 @@ public:
     services::TranscriptionService& transcription, services::ProjectSession& session);
 
 /// Adapts `timeline.capture_frame` onto the composed Compositor.
-[[nodiscard]] services::Tool::Handler makeCaptureFrameHook(gpu::Compositor& compositor,
-                                                           services::ProjectSession& session,
-                                                           services::ImageEncoder encoder);
+[[nodiscard]] services::Tool::Handler makeCaptureFrameHook(
+    gpu::Compositor& compositor, services::ProjectSession& session, services::ImageEncoder encoder,
+    services::FramePreviewEncoder previewEncoder);
 
 }  // namespace palmier::app::detail
 

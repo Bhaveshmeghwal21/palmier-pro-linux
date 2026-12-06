@@ -209,9 +209,13 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
     // Exactly one service, importing into the one session's media library. The
     // probe backend is injectable so `media.import` is exercisable with no media
     // fixture; absent an injection it is the real FFmpeg prober.
+    services::MediaImportOptions mediaImportOptions;
+    if (!config.mediaProbeBackend) {
+        mediaImportOptions.relinkDecodeCheck = detail::checkReplacementDecodes;
+    }
     mediaImportService_ = std::make_unique<services::MediaImportService>(
-        *session_,
-        config.mediaProbeBackend ? config.mediaProbeBackend : media::ffmpegProbeBackend());
+        *session_, config.mediaProbeBackend ? config.mediaProbeBackend : media::ffmpegProbeBackend(),
+        std::move(mediaImportOptions));
 
     // --- Auth stack: secret store -> BYOK manager -> auth service ----------
     if (config.secretStore != nullptr) {
@@ -375,11 +379,16 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
     hooks.listModels = detail::makeListModelsHook(*genCatalog_);
     hooks.transcribeToCaptions =
         detail::makeTranscribeToCaptionsHook(*transcriptionService_, *session_);
-    hooks.captureFrame = detail::makeCaptureFrameHook(*compositor_, *session_, config.imageEncoder);
+    hooks.captureFrame = detail::makeCaptureFrameHook(*compositor_, *session_, config.imageEncoder,
+                                                      config.framePreviewEncoder);
     hooks.exportTimeline =
         services::makeExportToolHandler(*exportCoordinator_, *session_, config.exportToolOptions);
     hooks.importMedia = [service = mediaImportService_.get()](const std::filesystem::path& path) {
         return service->import(path);
+    };
+    hooks.relinkMedia = [service = mediaImportService_.get()](const Uuid& assetId,
+                                                             const std::filesystem::path& path) {
+        return service->relink(assetId, path);
     };
     toolRegistry_ = std::make_unique<services::ToolRegistry>(
         services::buildDefaultToolRegistry(*session_, std::move(hooks)));

@@ -49,6 +49,9 @@ public:
     /// A services::ImageEncoder bound to this instance, for
     /// services::captureFrame(). The encoder must outlive the binding.
     [[nodiscard]] services::ImageEncoder asEncoder();
+
+    /// Encode a size-limited, aspect-preserving PNG in memory for inline previews.
+    [[nodiscard]] static services::FramePreviewEncoder previewEncoder();
 };
 
 } // namespace palmier::ui

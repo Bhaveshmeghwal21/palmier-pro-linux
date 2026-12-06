@@ -141,6 +141,7 @@ constexpr std::string_view kProjectSave = "project.save";
 constexpr std::string_view kProjectInfo = "project.info";
 constexpr std::string_view kSetProjectSettings = "project.set_settings";
 constexpr std::string_view kMediaImport = "media.import";
+constexpr std::string_view kMediaRelink = "media.relink";
 constexpr std::string_view kMediaList = "media.list";
 constexpr std::string_view kMediaSetTags = "media.set_tags";
 constexpr std::string_view kAddTrack = "timeline.add_track";
@@ -203,7 +204,7 @@ constexpr std::string_view kExport = "timeline.export";
 /// "not configured in this build" reason the other four already have.
 [[nodiscard]] inline bool isHookBacked(std::string_view tool) {
     return tool == kGenerate || tool == kListModels || tool == kExport || tool == kMediaImport ||
-           tool == kTranscribeToCaptions || tool == kCaptureFrame;
+           tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame;
 }
 
 // ---------------------------------------------------------------------------

@@ -233,6 +233,7 @@ int main(int argc, char** argv) {
     AppConfig config = settings.config();
     config.exportOptions.textRasterizer = textRasterizer.asRasterizer();
     config.imageEncoder = imageEncoder.asEncoder();
+    config.framePreviewEncoder = palmier::ui::QtImageEncoder::previewEncoder();
     config.logTally = logTally;
     try {
         compositionPtr = std::make_unique<ApplicationComposition>(std::move(config));

@@ -5,9 +5,13 @@
 
 #include "ui/QtImageEncoder.hpp"
 
+#include <initializer_list>
+
+#include <QBuffer>
 #include <QByteArray>
 #include <QImage>
 #include <QImageWriter>
+#include <QSize>
 #include <QString>
 
 #include "core/Error.hpp"
@@ -36,6 +40,41 @@ constexpr QImage::Format kQtFormat = QImage::Format_RGBA8888;
         }
     }
     return QByteArray(QtImageEncoder::kDefaultFormat);
+}
+
+Result<services::EncodedFramePreview> encodePreview(const std::uint8_t* rgba, std::uint32_t width,
+                                                    std::uint32_t height) {
+    const QImage image(rgba, static_cast<int>(width), static_cast<int>(height),
+                       static_cast<qsizetype>(width) * 4, kQtFormat);
+    if (image.isNull()) {
+        return err<services::EncodedFramePreview>(
+            invalidArgument("invalid preview image dimensions"));
+    }
+
+    const int maxEdge = services::kFramePreviewMaxEdge;
+    for (const int edge : {maxEdge, maxEdge / 2}) {
+        QImage preview = image;
+        if (image.width() > edge || image.height() > edge) {
+            const QSize size = image.size().scaled(edge, edge, Qt::KeepAspectRatio);
+            preview = image.scaled(size.expandedTo(QSize(1, 1)), Qt::IgnoreAspectRatio,
+                                   Qt::SmoothTransformation);
+        }
+
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!buffer.open(QIODevice::WriteOnly) ||
+            !preview.save(&buffer, QtImageEncoder::kDefaultFormat)) {
+            return err<services::EncodedFramePreview>(
+                makeError(ErrorCode::Io, "failed to encode PNG preview"));
+        }
+        if (png.size() <= static_cast<qsizetype>(services::kFramePreviewMaxPngBytes)) {
+            return services::EncodedFramePreview{png.toBase64().toStdString(),
+                                                 static_cast<std::uint32_t>(preview.width()),
+                                                 static_cast<std::uint32_t>(preview.height())};
+        }
+    }
+    return err<services::EncodedFramePreview>(
+        makeError(ErrorCode::Io, "PNG preview exceeds its size limit"));
 }
 
 } // namespace
@@ -67,5 +106,7 @@ services::ImageEncoder QtImageEncoder::asEncoder() {
         return encode(rgba, width, height, path);
     };
 }
+
+services::FramePreviewEncoder QtImageEncoder::previewEncoder() { return encodePreview; }
 
 } // namespace palmier::ui

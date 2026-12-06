@@ -157,6 +157,8 @@ struct MediaImportOptions {
     MediaPathAccessCheck accessCheck;
     /// Empty means "accept": the decoder is not wired up until a later stage.
     MediaDecodeCheck decodeCheck;
+    /// A replacement-specific decoder check. Defaults to the import check.
+    MediaDecodeCheck relinkDecodeCheck;
 };
 
 class MediaImportService {
@@ -191,6 +193,10 @@ public:
     /// leaves the library's entry count and contents unchanged and names the path
     /// (Requirements 2.3, 2.4, 2.7, 2.8).
     [[nodiscard]] Result<ImportedAsset> import(const std::filesystem::path& path);
+
+    /// Validate a replacement and relink the asset and its clips as one undoable edit.
+    [[nodiscard]] Result<ImportedAsset> relink(const Uuid& assetId,
+                                               const std::filesystem::path& path);
 
     /// True while an import of the location `path` resolves to is running and has
     /// therefore produced no library entry and no media-browser row yet
@@ -232,7 +238,9 @@ private:
     };
 
     /// Run access check + probe + validation + decode check under the time limit.
-    [[nodiscard]] Result<ProbeOutcome> probeAndValidate(const std::filesystem::path& resolved);
+    [[nodiscard]] Result<ProbeOutcome> probeAndValidate(const std::filesystem::path& resolved,
+                                                        const DecodeCheck& decodeCheck,
+                                                        std::string_view operation = "import");
 
     /// Build the ImportedAsset description of a probed file (2.2).
     [[nodiscard]] static ImportedAsset describe(const Uuid& assetId,
@@ -242,7 +250,8 @@ private:
     /// Record a classified rejection and build the Error naming `path`, the
     /// condition that occurred and, where it applies, the offending detail.
     [[nodiscard]] Error makeRejection(ImportFailure failure, const std::filesystem::path& path,
-                                      const std::string& detail = {});
+                                      const std::string& detail = {},
+                                      std::string_view operation = "import");
 
     /// The asset already registered for `resolved`, if any.
     [[nodiscard]] std::optional<Uuid> registeredAsset(const std::filesystem::path& resolved) const;
@@ -252,6 +261,7 @@ private:
     std::chrono::milliseconds timeout_;
     PathAccessCheck           accessCheck_;
     DecodeCheck               decodeCheck_;
+    DecodeCheck relinkDecodeCheck_;
     ImportFailure             lastFailure_ = ImportFailure::None;
 
     /// Metadata of the assets this service registered, keyed by canonical path, so

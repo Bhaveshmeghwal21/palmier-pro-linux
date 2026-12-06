@@ -602,8 +602,8 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
            message.find("TimelineEngine") != std::string::npos;
 }
 
-/// True when every item of `value` is an object carrying a non-negative numeric `timeNs` and a
-/// numeric `value`, which is what timeline.set_keyframes requires of its array and what the ArgSpec
+/// True when every item of `value` is an object carrying a non-negative integer `timeNs` and a
+/// finite `value`, which is what timeline.set_keyframes requires of its array and what the ArgSpec
 /// vocabulary cannot state -- only that the argument IS an array.
 [[nodiscard]] bool allItemsAreKeyframeObjects(const Json& value) {
     if (!value.isArray()) return false;
@@ -611,8 +611,11 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
         if (!item.isObject()) return false;
         const Json* time = item.find("timeNs");
         const Json* magnitude = item.find("value");
-        if (time == nullptr || !time->isNumber()) return false;
-        if (magnitude == nullptr || !magnitude->isNumber()) return false;
+        if (time == nullptr || !time->isInt()) return false;
+        if (magnitude == nullptr || !magnitude->isNumber() ||
+            !std::isfinite(magnitude->asDouble())) {
+            return false;
+        }
         if (time->asInt() < 0) return false;
     }
     return true;
@@ -643,6 +646,10 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
     }
 
     // Class 1 — a relation between two arguments.
+    if (tool.name == "timeline.read" && args.contains("rangeEndNs") &&
+        args.intOr("rangeStartNs") >= args.intOr("rangeEndNs")) {
+        return "class 1: rangeEndNs must be greater than rangeStartNs";
+    }
     if (tool.name == kAddClip && args.intOr("sourceOutNs", 0) <= args.intOr("sourceInNs", 0)) {
         return "class 1: cross-field relation sourceOutNs > sourceInNs";
     }
@@ -697,6 +704,9 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
     }
 
     // Class 2 — an array's item shape (only its item count is expressible).
+    if (tool.name == "edit.apply_batch" && error.message().starts_with("edit ")) {
+        return "class 2: each batch item has a tool-dependent arguments schema";
+    }
     //
     // Keyed on the ARGUMENT name, not the tool name. Gating an argument-specific check behind a
     // tool name is redundant -- only one tool declares each of these -- and it fails silently when
@@ -717,7 +727,7 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
     if (const Json* keyframes = args.find("keyframes");
         keyframes != nullptr && !allItemsAreKeyframeObjects(*keyframes)) {
         return "class 2: array item shape - 'keyframes' can only be declared an array, not an "
-               "array of objects each carrying a numeric timeNs and a numeric value";
+               "array of objects each carrying an integer timeNs and a finite value";
     }
     if (const Json* tags = args.find("tags"); tags != nullptr && !allItemsAreStrings(*tags)) {
         return "class 2: array item shape — 'tags' can only be declared an array, "

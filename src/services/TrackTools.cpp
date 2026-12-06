@@ -15,6 +15,104 @@
 
 namespace palmier::services::detail {
 
+Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
+    constexpr char name[] = "edit.apply_batch";
+    // Only commands that mutate the timeline through TimelineEngine::apply can
+    // participate. Project loads, file operations and hosted jobs have separate
+    // lifecycles and cannot be rolled back by the timeline.
+    const char* const batchable[] = {
+        kAddTrack, kRemoveTrack, kSetTrackMuted, kAddMarker, kRemoveMarker,
+        kAddClip, kDeleteClip, kMoveClip, kSetClipProperties, kApplyLayout, kSetKeyframes,
+        kTrimClip, kSplitClip, kReorderClips, kRippleDelete, kRippleTrim, kCloseGap,
+        kAddEffect, kRemoveEffect, kReorderEffects, kSetEffectParameter, kEditCurvePoint,
+        kAddTransition, kAddTextClip, kSetTextContent, kSetTextStyle, kAddCaptionCue,
+        kSetCaptionText, kRetimeCaptionCue, kRemoveCaptionCue,
+    };
+    ToolRegistry editTools;
+    for (const char* editName : batchable) {
+        if (const Tool* tool = registry.find(editName); tool != nullptr) {
+            editTools.add(*tool);
+        }
+    }
+
+    Tool tool;
+    tool.name = name;
+    tool.description = "Apply up to 32 timeline tool calls as one undoable edit. "
+                       "Read the revision from timeline.read before applying.";
+    tool.schema.arg(intArg("expectedRevision", true, "Revision from timeline.read.", 0))
+        .arg(ArgSpec{.name = "edits",
+                     .kind = JsonKind::Array,
+                     .required = true,
+                     .description = "Ordered list of {name, arguments} timeline tool calls.",
+                     .minLength = 1,
+                     .maxLength = 32})
+        .arg(uuidArg("requestId", false, "Repeat the same request to recover its recent reply."));
+    struct Receipt {
+        Json input;
+        Json output;
+        std::uint64_t revision;
+    };
+    tool.handler = [session, editTools = std::move(editTools), schema = tool.schema,
+                    receipt = std::optional<Receipt>{}](const Json& input) mutable -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen("edit.apply_batch"));
+        if (auto valid = schema.validate(input); valid.isError()) {
+            return err<Json>(std::move(valid).error());
+        }
+        const std::string requestId = input.stringOr("requestId");
+        if (!requestId.empty() && receipt.has_value() &&
+            receipt->input.stringOr("requestId") == requestId &&
+            receipt->revision == session->revision()) {
+            if (receipt->input != input) {
+                return err<Json>(failedPrecondition("requestId already used with different edits"));
+            }
+            return receipt->output;
+        }
+        const auto revision = static_cast<std::uint64_t>(input.intOr("expectedRevision"));
+        if (revision != session->revision()) {
+            return err<Json>(failedPrecondition(
+                "project revision is " + std::to_string(session->revision()) +
+                "; read timeline.read again before applying edits"));
+        }
+
+        Json results = Json::array();
+        const CommandResult applied = session->engine().applyBatch([&]() -> Result<void> {
+            std::size_t index = 0;
+            for (const Json& edit : input.find("edits")->asArray()) {
+                const std::string prefix = "edit " + std::to_string(++index) + ": ";
+                const Json* arguments = edit.find("arguments");
+                if (!edit.isObject() || edit.asObject().size() != 2 ||
+                    arguments == nullptr || !arguments->isObject()) {
+                    return invalidArgument(prefix + "expected a name and arguments object");
+                }
+                const std::string editName = edit.stringOr("name");
+                const Tool* entry = editTools.find(editName);
+                if (entry == nullptr) {
+                    return invalidArgument(prefix + "tool '" + editName + "' cannot be batched");
+                }
+                if (auto valid = entry->schema.validate(*arguments); valid.isError()) {
+                    return makeError(valid.error().code(), prefix + valid.error().message());
+                }
+                auto result = editTools.invoke(editName, *arguments);
+                if (result.isError()) {
+                    return makeError(result.error().code(), prefix + result.error().message());
+                }
+                results.push_back(std::move(result).value());
+            }
+            return ok();
+        });
+        if (applied.isError()) return err<Json>(applied.error());
+
+        Json result = Json::object();
+        result.set("revision", static_cast<std::int64_t>(session->revision()));
+        result.set("results", std::move(results));
+        if (!requestId.empty()) {
+            receipt = Receipt{input, result, session->revision()};
+        }
+        return result;
+    };
+    return tool;
+}
+
 // ---------------------------------------------------------------------------
 // Track tools (task 4.5) — timeline.add_track / timeline.remove_track
 //

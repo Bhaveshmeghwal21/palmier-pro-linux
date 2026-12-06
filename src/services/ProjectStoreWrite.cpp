@@ -155,6 +155,19 @@ void writeClip(JsonWriter& w, const Clip& clip) {
             w.valueDouble(point.value);
             w.key("interpolation");
             w.valueString(std::string{interpolationName(point.interpolation)});
+            if (point.bezier) {
+                w.key("bezier");
+                w.beginObject();
+                w.key("x1");
+                w.valueDouble(point.bezier->x1);
+                w.key("y1");
+                w.valueDouble(point.bezier->y1);
+                w.key("x2");
+                w.valueDouble(point.bezier->x2);
+                w.key("y2");
+                w.valueDouble(point.bezier->y2);
+                w.endObject();
+            }
             w.endObject();
         }
         w.endArray();

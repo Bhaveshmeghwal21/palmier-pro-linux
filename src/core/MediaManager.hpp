@@ -125,6 +125,9 @@ public:
     /// Returns ErrorCode::NotFound if `assetId` is not in the library.
     [[nodiscard]] Result<void> setAssetTags(const Uuid& assetId, std::vector<std::string> tags);
 
+    /// Update the source location in the library and all retained versions of the asset.
+    [[nodiscard]] Result<void> setAssetSourcePath(const Uuid& assetId, const std::string& path);
+
     // --- Per-clip version history (Requirement 3.4) -------------------------
 
     /// Begin tracking `clipId`, establishing its initial (base) version from a

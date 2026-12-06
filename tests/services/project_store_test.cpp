@@ -296,6 +296,35 @@ TEST(ProjectStore, EmptyProjectRoundTrips) {
     EXPECT_TRUE(loaded.value().assets.empty());
 }
 
+TEST(ProjectStore, HoldAndBezierKeyframesRoundTrip) {
+    Project project = makeSampleProject();
+    const KeyframeTrack animation{AnimatableProperty::Scale,
+                                  {{Duration::zero(), 1.0, Interpolation::Hold},
+                                   {Duration::fromSeconds(1.0), 2.0, Interpolation::Bezier,
+                                    BezierControlPoints{0.2, -0.5, 0.75, 1.5}},
+                                   {Duration::fromSeconds(2.0), 3.0, Interpolation::Smooth}}};
+    project.tracks[0].clips[0].keyframes = {animation};
+
+    const std::string document = serializeProject(project);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    ASSERT_EQ(loaded.value().tracks[0].clips[0].keyframes.size(), 1u);
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].keyframes.front(), animation);
+    EXPECT_EQ(serializeProject(loaded.value()), document);
+}
+
+TEST(ProjectStore, RejectsBezierKeyframesWithOutOfRangeTimeHandles) {
+    Project project = makeSampleProject();
+    project.tracks[0].clips[0].keyframes = {
+        {AnimatableProperty::Scale,
+         {{Duration::zero(), 1.0, Interpolation::Bezier, BezierControlPoints{1.25, 0.0, 1.0, 1.0}},
+          {Duration::fromSeconds(1.0), 2.0}}}};
+
+    const auto loaded = deserializeProject(serializeProject(project));
+    ASSERT_TRUE(loaded.isError());
+    EXPECT_EQ(loaded.error().code(), ErrorCode::InvalidArgument);
+}
+
 TEST(ProjectStore, RejectsMalformedJson) {
     Result<Project> r = deserializeProject("{ this is not valid json ");
     ASSERT_TRUE(r.isError());
@@ -316,6 +345,21 @@ std::string withDeclaredVersion(const Project& p, const std::string& version) {
     EXPECT_NE(pos, std::string::npos);
     text.replace(pos, current.size(), '"' + version + '"');
     return text;
+}
+
+TEST(ProjectStore, LegacyLinearAndSmoothKeyframesLoadWithoutBezierHandles) {
+    Project project = makeSampleProject();
+    project.version = SchemaVersion(1, 8);
+    const KeyframeTrack animation{AnimatableProperty::Scale,
+                                  {{Duration::zero(), 1.0, Interpolation::Linear},
+                                   {Duration::fromSeconds(1.0), 2.0, Interpolation::Smooth}}};
+    project.tracks[0].clips[0].keyframes = {animation};
+
+    const std::string document = serializeProject(project);
+    EXPECT_EQ(document.find("\"bezier\""), std::string::npos);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].keyframes, (std::vector<KeyframeTrack>{animation}));
 }
 
 TEST(ProjectStore, WritesTheCurrentSchemaVersion) {

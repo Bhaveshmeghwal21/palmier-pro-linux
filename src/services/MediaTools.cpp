@@ -1,35 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// services/MediaTools.cpp — the media library tools: import, list and tagging.
-//
-// Split out of services/ToolRegistry.cpp, which held the entire tool surface in
-// one 2767-line translation unit. The internal contract these units share is
-// services/ToolRegistryInternal.hpp; the public one is unchanged and remains
-// services/ToolRegistry.hpp. Every definition below was moved rather than
-// rewritten, so the surface this file contributes is byte-identical to before.
-//
-// One include, because ToolRegistryInternal.hpp states the surface's shared
-// dependency set once for all of these files.
+// services/MediaTools.cpp — import, list, relink and tag project media.
 
 #include "services/ToolRegistryInternal.hpp"
 
 namespace palmier::services::detail {
+namespace {
 
-// ---------------------------------------------------------------------------
-// Media-library tools (task 4.4) — media.import / media.list
-// ---------------------------------------------------------------------------
+Json serializeImportedAsset(const ImportedAsset& asset) {
+    Json out = Json::object();
+    out.set("assetId", asset.assetId.toString());
+    out.set("sourcePath", asset.sourcePath.string());
+    out.set("containerFormat", asset.containerFormat);
+    out.set("durationMs", asset.durationMs);
+    if (asset.resolution.has_value()) {
+        out.set("width", static_cast<std::int64_t>(asset.resolution->width));
+        out.set("height", static_cast<std::int64_t>(asset.resolution->height));
+    }
+    if (asset.frameRate.has_value()) out.set("fps", asset.frameRate->toDouble());
+    out.set("hasVideo", asset.hasVideo);
+    out.set("hasAudio", asset.hasAudio);
+    return out;
+}
+
+ArgSpec assetPathArg(std::string description) {
+    return ArgSpec{.name = "path",
+                   .kind = JsonKind::String,
+                   .required = true,
+                   .description = std::move(description),
+                   .minLength = kMinPathLength,
+                   .maxLength = kMaxPathLength};
+}
+
+}  // namespace
 
 Tool makeMediaImportTool(ProjectSession* session, ToolRegistryHooks::MediaImportHook hook) {
     Tool t;
     t.name = kMediaImport;
     t.description = "Probe, validate and register a media file as an asset of the current "
                     "project's media library.";
-    t.schema.arg(ArgSpec{.name = "path",
-                         .kind = JsonKind::String,
-                         .required = true,
-                         .description = "Filesystem path of the media file to import.",
-                         .minLength = kMinPathLength,
-                         .maxLength = kMaxPathLength});
+    t.schema.arg(assetPathArg("Filesystem path of the media file to import."));
     t.handler = [session, hook = std::move(hook)](const Json& in) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kMediaImport));
         if (!hook) {
@@ -43,24 +53,33 @@ Tool makeMediaImportTool(ProjectSession* session, ToolRegistryHooks::MediaImport
         Result<ImportedAsset> imported = hook(std::filesystem::path(path.value()));
         if (imported.isError()) return err<Json>(std::move(imported).error());
 
-        // Requirement 2.2's result: the resolution and the frame rate are reported
-        // only for an asset carrying a decodable video stream, and are ABSENT (not
-        // null) otherwise, so a caller distinguishes "audio only" from "unknown".
-        const ImportedAsset& asset = imported.value();
-        Json out = Json::object();
-        out.set("assetId", asset.assetId.toString());
-        out.set("sourcePath", asset.sourcePath.string());
-        out.set("containerFormat", asset.containerFormat);
-        out.set("durationMs", asset.durationMs);
-        if (asset.resolution.has_value()) {
-            out.set("width", static_cast<std::int64_t>(asset.resolution->width));
-            out.set("height", static_cast<std::int64_t>(asset.resolution->height));
-        }
-        if (asset.frameRate.has_value()) out.set("fps", asset.frameRate->toDouble());
-        out.set("hasVideo", asset.hasVideo);
-        out.set("hasAudio", asset.hasAudio);
-        out.set("duplicate", asset.duplicate);
+        Json out = serializeImportedAsset(imported.value());
+        out.set("duplicate", imported.value().duplicate);
         return out;
+    };
+    return t;
+}
+
+Tool makeMediaRelinkTool(ProjectSession* session, ToolRegistryHooks::MediaRelinkHook hook) {
+    Tool t;
+    t.name = kMediaRelink;
+    t.description = "Validate a replacement file and relink a media asset and its timeline clips "
+                    "in one undoable edit, keeping their IDs and edits.";
+    t.schema.arg(uuidArg("assetId", true, "UUID of the asset in the current media library."))
+        .arg(assetPathArg("Filesystem path of the replacement media file."));
+    t.handler = [session, hook = std::move(hook)](const Json& in) -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen(kMediaRelink));
+        if (!hook) {
+            return err<Json>(unsupported(
+                "media.relink is not available: no media import service is configured"));
+        }
+        const Result<Uuid> assetId = requireUuid(in, "assetId");
+        if (assetId.isError()) return err<Json>(assetId.error());
+        Result<std::string> path = requireString(in, "path");
+        if (path.isError()) return err<Json>(std::move(path).error());
+        Result<ImportedAsset> relinked = hook(assetId.value(), std::filesystem::path(path.value()));
+        if (relinked.isError()) return err<Json>(std::move(relinked).error());
+        return serializeImportedAsset(relinked.value());
     };
     return t;
 }
@@ -79,6 +98,8 @@ Tool makeMediaListTool(ProjectSession* session, Tool::Handler hook) {
                 entry.set("assetId", ref.assetId.toString());
                 entry.set("sourcePath", ref.sourcePath);
                 entry.set("displayName", std::filesystem::path(ref.sourcePath).filename().string());
+                std::error_code error;
+                entry.set("missing", !std::filesystem::is_regular_file(ref.sourcePath, error));
                 // Usable-editor tasks.md task 15; no dedicated Requirement.
                 Json tags = Json::array();
                 for (const std::string& tag : ref.tags) {

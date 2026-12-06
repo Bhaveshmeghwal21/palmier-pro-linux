@@ -197,6 +197,11 @@ Result<void> SetKeyframesCommand::apply(Project& project) {
     if (!loc) {
         return err(notFound("SetKeyframes: clip " + idLabel(clipId_) + " not found"));
     }
+    if (std::any_of(keyframes_.begin(), keyframes_.end(),
+                    [](const Keyframe& frame) { return !frame.hasValidInterpolation(); })) {
+        return err(
+            invalidArgument("SetKeyframes: invalid Bézier control points for interpolation"));
+    }
     Clip& clip = loc->track->clips[loc->index];
 
     // The whole track list is captured, not just this property's track, so revert restores the

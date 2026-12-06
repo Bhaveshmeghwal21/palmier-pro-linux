@@ -1133,13 +1133,16 @@ jobs:
       - name: Build
         run: cmake --build build-pkg
 
-      - name: Test the Ubuntu 22.04 FFmpeg audio paths
+      - name: Test Ubuntu 22.04 audio, timeline editing, and MCP
         if: matrix.ubuntu == 'ubuntu-22.04'
         run: |
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=ON
-          cmake --build build-pkg --target palmier_media_tests palmier_media_audio_tests
+          cmake --build build-pkg --target palmier_media_tests palmier_media_audio_tests \
+            palmier_core_edit_commands_tests palmier_services_tool_registry_schema_tests \
+            palmier_services_project_store_tests palmier_services_session_tools_tests \
+            palmier_services_mcp_protocol_tests
           ctest --test-dir build-pkg --output-on-failure --no-tests=error \
-            -R '^(AudioOnlyAssetTest|AudioGraph)\.'
+            -R '^(AudioOnlyAssetTest|AudioGraph|AgentEditBatch|AgentTimelineRead|ToolRegistrySchema|EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ProjectStore.*|MediaToolsTest|MediaRelinkToolsTest|McpProtocolToolsCall)\.'
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=OFF
 
       # `dpkg-shlibdeps` (CPACK_DEBIAN_PACKAGE_SHLIBDEPS) needs it on PATH; it

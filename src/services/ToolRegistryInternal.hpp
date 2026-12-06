@@ -117,6 +117,7 @@ inline constexpr const char* kProjectInfo = "project.info";
 // Mutable project settings (usable-editor Phase 3 task 10; Requirement 7).
 inline constexpr const char* kSetProjectSettings = "project.set_settings";
 inline constexpr const char* kMediaImport = "media.import";
+inline constexpr const char* kMediaRelink = "media.relink";
 inline constexpr const char* kMediaList = "media.list";
 // Media organisation (usable-editor tasks.md task 15; no dedicated Requirement).
 inline constexpr const char* kMediaSetTags = "media.set_tags";
@@ -296,6 +297,7 @@ Tool makeProjectSaveTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectInfoTool(ProjectSession* session, Tool::Handler hook);
 Tool makeSetProjectSettingsTool(ProjectSession* session);
 Tool makeMediaImportTool(ProjectSession* session, ToolRegistryHooks::MediaImportHook hook);
+Tool makeMediaRelinkTool(ProjectSession* session, ToolRegistryHooks::MediaRelinkHook hook);
 Tool makeMediaListTool(ProjectSession* session, Tool::Handler hook);
 Tool makeMediaSetTagsTool(ProjectSession* session);
 Tool makeAddTrackTool(ProjectSession* session);
@@ -304,6 +306,7 @@ Tool makeSetTrackMutedTool(ProjectSession* session);
 Tool makeAddMarkerTool(ProjectSession* session);
 Tool makeRemoveMarkerTool(ProjectSession* session);
 Tool makeUndoTool(ProjectSession* session);
+Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry);
 Tool makeRedoTool(ProjectSession* session);
 
 }  // namespace palmier::services::detail

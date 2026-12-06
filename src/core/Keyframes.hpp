@@ -62,6 +62,10 @@ enum class Interpolation {
     /// Eased at both ends (smoothstep). What a move usually wants so it does not start and stop
     /// abruptly.
     Smooth,
+    /// Keep the earlier value until the next keyframe.
+    Hold,
+    /// Shape the rate of change with two timing control points.
+    Bezier,
 };
 
 /// The wire name of `interpolation`.
@@ -69,6 +73,19 @@ enum class Interpolation {
 
 /// The interpolation named by `name`, or nullopt when it names none.
 [[nodiscard]] std::optional<Interpolation> parseInterpolation(std::string_view name);
+
+/// Cubic Bézier handles between fixed endpoints (0, 0) and (1, 1). The x coordinates
+/// are normalized elapsed time. The y coordinates are value progress and may overshoot.
+struct BezierControlPoints {
+    double x1;
+    double y1;
+    double x2;
+    double y2;
+
+    [[nodiscard]] bool isValid() const noexcept;
+    [[nodiscard]] friend bool operator==(const BezierControlPoints&,
+                                         const BezierControlPoints&) = default;
+};
 
 /// One point on an animated property.
 struct Keyframe {
@@ -78,7 +95,10 @@ struct Keyframe {
     /// How the value travels from HERE to the next keyframe. Held on the earlier keyframe of each
     /// pair because that is the segment it describes; the last keyframe's setting is unused.
     Interpolation interpolation{Interpolation::Linear};
+    /// Required for Bézier interpolation. Other modes leave this empty.
+    std::optional<BezierControlPoints> bezier{};
 
+    [[nodiscard]] bool hasValidInterpolation() const noexcept;
     [[nodiscard]] friend bool operator==(const Keyframe&, const Keyframe&) = default;
 };
 

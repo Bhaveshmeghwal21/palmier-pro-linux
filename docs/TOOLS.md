@@ -36,14 +36,15 @@ either. A `string` marked *uuid* below publishes `"format": "uuid"` and rejects 
 argument, applies a command or touches the media library, so nothing has changed when that error
 comes back.
 
-**`status` versus `noOp`.** Every tool that applies an `EditCommand` reports either
+**`status` versus `noOp`.** Tools marked *(command result)* report either
 `"status": "applied"` or the pair `"noOp": true` and `"indication": "<engine message>"` — a request
 that was legal but changed nothing. The two are mutually exclusive and only one of them appears.
 Tools carrying this pair are marked *(command result)* below.
 
-**Four tools have no built-in implementation** and depend on a collaborator the composition root
+**Some tools depend on a collaborator** the composition root
 installs. Absent it they return `Unsupported`, after the no-project check:
 `media.import is not available: no media import service is configured`,
+`media.relink is not available: no media import service is configured`,
 `generation.generate is not available: no generative backend is configured`,
 `generation.list_models is not available: no model catalog is configured`,
 `timeline.export is not available: no export engine is configured`. The session and media-listing
@@ -86,9 +87,17 @@ preference. Changing it changes what the checker sees.
 
 Read the current project timeline (tracks, clips, effects, transitions).
 
-No arguments.
+An empty argument object reads the whole timeline. Optionally set `rangeStartNs` and
+`rangeEndNs` to return only clips and markers intersecting a half-open timeline interval.
+The start defaults to zero and an omitted end leaves the range open. The response keeps the
+original clip positions, the full project duration and the project revision.
 
-Result — the whole project value:
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `rangeStartNs` | integer | no | Included start, at least 0 |
+| `rangeEndNs` | integer | no | Excluded end, greater than the start |
+
+Result:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -98,6 +107,7 @@ Result — the whole project value:
 | `canvas` | object | `{ "width": int, "height": int }` |
 | `colorSpace` | string | e.g. `Rec.709` |
 | `version` | string | document schema version |
+| `revision` | integer | current session revision for edits made against this read |
 | `tracks` | array | see below |
 | `assets` | array | each `{ "assetId": string, "sourcePath": string }` |
 | `markers` | array | each `{ "markerId": string, "timelineNs": integer, "label": string }` |
@@ -107,11 +117,15 @@ Each `tracks` entry: `id` (string), `kind` (`"video"` or `"audio"`), `muted` (bo
 (bool), `clips` (array).
 
 Each `clips` entry: `id`, `assetId`, `sourcePath` (strings), `timelineStartNs`, `sourceInNs`,
-`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `effects` (array), and
-`transitionIn` — either an object or JSON `null`, never absent.
+`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `effects` and `keyframes`
+(arrays), and `transitionIn` (object or JSON `null`).
 
 Each `effects` entry: `id` (string), `type` (string), `parameters` (object of name → number).
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).
+
+Each `keyframes` entry contains a `property` and an array of `keyframes`. Supply those fields
+with the clip ID to `timeline.set_keyframes` to edit the track. An unanimated clip has an empty
+`keyframes` array.
 
 ## `project.create`
 
@@ -223,8 +237,28 @@ List the assets registered in the current project's media library.
 No arguments.
 
 Result: `assets` (array of `{ "assetId": string, "sourcePath": string, "displayName": string,
-"tags": array of string }`, where `displayName` is the source path's filename) and `count`
+"tags": array of string, "missing": bool }`, where `displayName` is the source path's filename
+and `missing` indicates that the source path does not name a regular file) and `count`
 (integer).
+
+## `media.relink`
+
+Find the `assetId` of an offline source with `media.list` and supply the replacement file. The edit
+keeps the existing asset and clip IDs, source ranges, and timeline edits. A known replacement stream
+duration must cover every source out-point that uses it, and video and audio clips require their
+respective decodable streams. The replacement path must be available to the editor and may only be
+registered to the specified asset. `edit.undo` restores the previous path and `edit.redo` reapplies
+the relink. Save the project to persist the change.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `assetId` | string *uuid* | **yes** | must name an asset in the current media library |
+| `path` | string | **yes** | 1–4096 characters |
+
+Result: `assetId` (string), `sourcePath` (string), `containerFormat` (string), `durationMs`
+(integer), `hasVideo` (bool), `hasAudio` (bool). `width` (integer) and `height` (integer) are
+present only when a decodable video stream declares its resolution. `fps` (number) is present only
+when a frame rate was determined.
 
 ## `media.set_tags`
 
@@ -433,7 +467,7 @@ Animate one of a clip's properties over the timeline.
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
 | `property` | string | **yes** | `opacity`, `gain`, `centerX`, `centerY`, `scale`, `rotationDegrees` |
-| `keyframes` | array | **yes** | objects, each with `timeNs` (integer >= 0) and `value` (number), plus an optional `interpolation` of `linear` or `smooth` |
+| `keyframes` | array | **yes** | objects with `timeNs` (integer >= 0), `value` (number), optional `interpolation` (`linear`, `smooth`, `hold`, `bezier`), and `bezier` controls for `bezier` interpolation |
 
 Result: `clipId` (string), `property` (string), `keyframeCount` (integer), *(command result)*.
 
@@ -446,6 +480,14 @@ only way back.
 speed: changing a clip's speed does not redistribute its keyframes. Keyframes given out of order are
 sorted, and two sharing an instant collapse to the last given, because a property cannot hold two
 values at one moment.
+
+Each keyframe sets the interpolation to the next one. `linear` is the default. `smooth` eases
+both ends, and `hold` keeps the current value until the next keyframe, where it jumps to the new
+value. `bezier` takes a `bezier` object such as `{"x1": 0.25, "y1": 0.1, "x2": 0.75, "y2": 1.0}`.
+The x coordinates are fractions of elapsed segment time and must be in `[0, 1]`. The y coordinates
+are fractions of the change in value. They must be finite and can extend outside `[0, 1]` to
+overshoot. For example, a `y2` greater than `1` can carry a scale animation past its target before
+settling on it at the next keyframe.
 
 Outside the keyframed span the nearest value holds — before the first keyframe the first value,
 after the last the last — so a property never falls to an implied zero beyond the keyframes you set.
@@ -949,6 +991,30 @@ No arguments.
 Result: `redone` (bool), `indication` (string), `undoDepth` (integer), `redoDepth` (integer). The
 empty-history rule is the same as `edit.undo`'s.
 
+## `edit.apply_batch`
+
+Apply an ordered group of up to 32 timeline edits as one undo step. Read `timeline.read` immediately
+before planning the edit and pass its `revision` as `expectedRevision`. The tool rejects a stale
+revision before applying anything. Use `requestId` to recover the reply to the most recent batch
+after a disconnect. Retry with the same arguments and ID while the project remains at the
+resulting revision.
+
+Each element of `edits` is an object with the tool `name` and its `arguments` object. The batch
+supports track, marker, clip, layout, keyframe, effect, transition, title and caption edits that use
+the timeline engine. File operations, external media jobs and history operations use their own
+tools. Supply explicit clip IDs when a later call needs to refer to a clip created earlier in the
+batch.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `expectedRevision` | integer | **yes** | Current revision from `timeline.read` |
+| `edits` | array | **yes** | 1 to 32 timeline tool calls in execution order |
+| `requestId` | string *uuid* | no | Client-generated ID for retrying the same batch |
+
+A failed edit reports its one-based index and leaves the timeline and undo/redo history intact.
+
+Result: `revision` (integer), `results` (array of individual tool replies in execution order).
+
 ## `generation.generate`
 
 Trigger generative media (image/video) from a prompt and place it. Hook-backed: requires a
@@ -1012,18 +1078,27 @@ Result: `status` (string — `"transcribed"` or `"no_audio_found"`), `cuesAdded`
 
 ## `timeline.capture_frame`
 
-Write the frame at a given timeline position to an image file (usable-editor tasks.md task 14; no
-dedicated Requirement). Hook-backed: requires a configured image encoder.
+Capture the composited frame at a timeline position as a file or an inline PNG preview. Both modes
+use the live preview compositor and require the corresponding image encoder.
 
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
-| `outputPath` | string | **yes** | at least 1 character |
+| `outputPath` | string | no | required in file mode, omitted in image mode. At least 1 character |
 | `positionNs` | integer | **yes** | ≥ 0 |
+| `mode` | string | no | `file` (default) or `image` |
 
-The written image is rendered through the SAME `gpu::Compositor` instance the live preview renders
-through, so it matches the preview frame at that position rather than merely resembling it.
+Image mode is for vision-capable MCP clients. It returns the PNG in `result.content` as an MCP
+`image` block alongside a text summary. It preserves the canvas aspect ratio and uses a longest
+edge of up to 640 pixels. The encoder reduces the edge further when needed to fit the 512 KiB PNG
+limit. Each call inspects one position.
 
-Result: `outputPath` (string).
+| Field | Notes |
+|---|---|
+| `outputPath` (string) | Present only in file mode. Destination path for the full-size capture. |
+| `positionNs` (integer) | Present only in image mode. Timeline position rendered for the preview. |
+| `revision` (integer) | Present only in image mode. Project revision rendered for the preview. |
+| `width` (integer) | Present only in image mode. Encoded preview width in pixels. |
+| `height` (integer) | Present only in image mode. Encoded preview height in pixels. |
 
 ## `timeline.export`
 

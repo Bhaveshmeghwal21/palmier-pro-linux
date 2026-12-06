@@ -51,6 +51,7 @@
 #include <filesystem>
 #include <functional>
 #include <list>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -159,10 +160,16 @@ public:
     [[nodiscard]] DecodeWorkerPool& pool() noexcept { return pool_; }
 
 private:
+    struct ResidentAsset {
+        std::list<Uuid>::iterator recency;
+        std::string sourcePath;
+    };
+
     /// Make `asset` resident, opening a decoder on a miss and evicting the LRU
     /// asset when the cache overflows.
     [[nodiscard]] Result<void> ensureResident(const MediaAssetRef& asset);
     void                       touch(const Uuid& assetId);
+    void retire(const Uuid& assetId);
     void                       evictLeastRecentlyUsed();
 
     DecodeBackendFactory                                     factory_;
@@ -170,7 +177,7 @@ private:
     AssetPathResolver                                        resolver_;
     DecodeWorkerPool                                         pool_;
     std::list<Uuid>                                          lru_{}; ///< front = most recent.
-    std::unordered_map<Uuid, std::list<Uuid>::iterator>      resident_{};
+    std::unordered_map<Uuid, ResidentAsset> resident_{};
     Stats                                                    stats_{};
 };
 

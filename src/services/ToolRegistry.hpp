@@ -67,6 +67,9 @@ namespace palmier::services {
 
 class ProjectSession;  // services/ProjectSession.hpp — the current project.
 
+/// Internal image payload for timeline.capture_frame. MCP moves it into an image content block.
+inline constexpr std::string_view kCaptureFramePreviewPngField = "previewPngBase64";
+
 // ---------------------------------------------------------------------------
 // Tool descriptor
 // ---------------------------------------------------------------------------
@@ -121,6 +124,9 @@ struct ToolRegistryHooks {
     using MediaImportHook =
         std::function<Result<ImportedAsset>(const std::filesystem::path& path)>;
 
+    using MediaRelinkHook =
+        std::function<Result<ImportedAsset>(const Uuid& assetId, const std::filesystem::path& path)>;
+
     /// Handles `generation.generate` (Requirement 6): validate + gate + generate
     /// + place. Typically an adapter over GenerativeMediaCoordinator (task 14.2).
     Tool::Handler generate;
@@ -137,6 +143,9 @@ struct ToolRegistryHooks {
 
     /// `media.import` (task 4.4). Empty ⇒ the tool reports Unsupported.
     MediaImportHook importMedia;
+
+    /// `media.relink`. Empty when replacement validation is unavailable.
+    MediaRelinkHook relinkMedia;
 
     /// The session-level tools (task 4.3) and `media.list` (task 4.4). Each of
     /// these five has a default implementation over the bound `ProjectSession`, so
@@ -160,8 +169,8 @@ struct ToolRegistryHooks {
     /// unaffected.
     Tool::Handler transcribeToCaptions;
 
-    /// Handles `timeline.capture_frame` (usable-editor tasks.md task 14):
-    /// render the timeline at a given position and write it to an image file.
+    /// Handles `timeline.capture_frame`: render the timeline at a given position
+    /// and write it to an image file or return an encoded preview.
     /// Typically an adapter over `services::captureFrame()` bound to the one
     /// live `gpu::Compositor` and an image encoder. Empty ⇒ the tool reports
     /// Unsupported ("no image encoder is configured").

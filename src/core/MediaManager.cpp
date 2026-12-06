@@ -188,4 +188,20 @@ Result<void> MediaManager::setAssetTags(const Uuid& assetId, std::vector<std::st
     return ok();
 }
 
-} // namespace palmier
+Result<void> MediaManager::setAssetSourcePath(const Uuid& assetId, const std::string& path) {
+    const auto it = assetIndex_.find(assetId);
+    if (it == assetIndex_.end()) {
+        return err(notFound("media asset " + assetId.toString() + " is not in the library"));
+    }
+    library_[it->second].sourcePath = path;
+    for (auto& [clipId, history] : histories_) {
+        for (ClipVersion& version : history.versions) {
+            if (version.assetRef.assetId == assetId) {
+                version.assetRef.sourcePath = path;
+            }
+        }
+    }
+    return ok();
+}
+
+}  // namespace palmier

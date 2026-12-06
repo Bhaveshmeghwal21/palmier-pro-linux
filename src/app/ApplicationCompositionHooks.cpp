@@ -23,6 +23,7 @@
 #include "core/Resolution.hpp"
 #include "core/TimelineEngine.hpp"
 #include "core/Uuid.hpp"
+#include "media/MediaDecoder.hpp"
 #include "services/Json.hpp"
 
 namespace palmier::app::detail {
@@ -31,6 +32,28 @@ namespace palmier::app::detail {
     return makeError(ErrorCode::Unsupported,
                      std::string(feature) +
                          " backend is not configured (offline build); no network was contacted");
+}
+
+Result<void> checkReplacementDecodes(const std::filesystem::path& path,
+                                     const media::MediaInfo& info) {
+    media::DecodePrefs prefs;
+    prefs.preferHardware = false;
+    auto opened = media::MediaDecoder::open(path, prefs);
+    if (opened.isError()) return err(std::move(opened).error());
+    media::MediaDecoder& decoder = opened.value();
+
+    if (const auto* video = info.primaryVideoStream(); video != nullptr && video->isSupported()) {
+        auto frame = decoder.nextFrame();
+        if (frame.isError()) return err(std::move(frame).error());
+        if (frame.value().isEndOfStream()) return err(failedPrecondition("video has no frames"));
+    }
+    if (const auto* audio = info.primaryAudioStream(); audio != nullptr && audio->isSupported()) {
+        if (auto selected = decoder.openAudioStream(); selected.isError()) return selected;
+        auto block = decoder.nextAudioFrame();
+        if (block.isError()) return err(std::move(block).error());
+        if (block.value().endOfStream) return err(failedPrecondition("audio has no samples"));
+    }
+    return ok();
 }
 
 // ---------------------------------------------------------------------------
@@ -257,30 +280,48 @@ namespace palmier::app::detail {
     };
 }
 
-/// `timeline.capture_frame`'s hook (usable-editor tasks.md task 14): render
-/// the timeline at a given position through the live `gpu::Compositor` (the
-/// SAME instance the preview surface renders through — this is what makes the
-/// written image match the preview frame rather than merely resemble it) and
-/// hand the pixels to the configured `services::ImageEncoder`.
-[[nodiscard]] services::Tool::Handler makeCaptureFrameHook(gpu::Compositor& compositor,
-                                                           services::ProjectSession& session,
-                                                           services::ImageEncoder encoder) {
-    return [&compositor, &session,
-            encoder = std::move(encoder)](const services::Json& in) -> Result<services::Json> {
+/// Render through the live compositor for both file captures and inline previews.
+[[nodiscard]] services::Tool::Handler makeCaptureFrameHook(
+    gpu::Compositor& compositor, services::ProjectSession& session, services::ImageEncoder encoder,
+    services::FramePreviewEncoder previewEncoder) {
+    return [&compositor, &session, encoder = std::move(encoder),
+            previewEncoder =
+                std::move(previewEncoder)](const services::Json& in) -> Result<services::Json> {
         using namespace palmier::services;
+
+        const Json* positionArg = in.find("positionNs");
+        if (positionArg == nullptr || !positionArg->isInt() || positionArg->asInt() < 0) {
+            return err<Json>(invalidArgument("'positionNs' must be a non-negative integer"));
+        }
+        const Duration position = Duration::fromNanoseconds(positionArg->asInt());
+
+        if (in.stringOr("mode") == "image") {
+            if (in.contains("outputPath")) {
+                return err<Json>(invalidArgument("omit 'outputPath' in image mode"));
+            }
+            const std::uint64_t revision = session.revision();
+            const Project project = session.engine().snapshot();
+            auto captured = captureFramePreview(compositor, project, position, previewEncoder);
+            if (captured.isError()) return err<Json>(std::move(captured).error());
+
+            EncodedFramePreview image = std::move(captured).value();
+            Json out = Json::object();
+            out.set("positionNs", positionArg->asInt());
+            out.set("revision", static_cast<std::int64_t>(revision));
+            out.set("width", static_cast<std::int64_t>(image.width));
+            out.set("height", static_cast<std::int64_t>(image.height));
+            out.set(std::string(kCaptureFramePreviewPngField), std::move(image.pngBase64));
+            return out;
+        }
 
         const Json* outputPathArg = in.find("outputPath");
         if (outputPathArg == nullptr || !outputPathArg->isString() ||
             outputPathArg->asString().empty()) {
             return err<Json>(invalidArgument("missing or empty field 'outputPath'"));
         }
-        const Json* positionArg = in.find("positionNs");
-        if (positionArg == nullptr || !positionArg->isNumber()) {
-            return err<Json>(invalidArgument("missing or non-numeric field 'positionNs'"));
+        if (!encoder) {
+            return err<Json>(unsupported("no image file encoder is configured"));
         }
-        const Duration position =
-            Duration::fromNanoseconds(static_cast<std::int64_t>(positionArg->asDouble()));
-
         const Project project = session.engine().snapshot();
         const std::filesystem::path outputPath(outputPathArg->asString());
         Result<void> captured = captureFrame(compositor, project, position, outputPath, encoder);

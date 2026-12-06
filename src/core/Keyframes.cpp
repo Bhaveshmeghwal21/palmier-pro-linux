@@ -5,12 +5,35 @@
 #include "core/Keyframes.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace palmier {
 namespace {
 
 /// Smoothstep: eased at both ends, with zero derivative at 0 and 1.
 [[nodiscard]] double smoothstep(double t) noexcept { return t * t * (3.0 - 2.0 * t); }
+
+[[nodiscard]] double cubicCoordinate(double t, double first, double second) noexcept {
+    const double inverse = 1.0 - t;
+    return 3.0 * inverse * inverse * t * first + 3.0 * inverse * t * t * second + t * t * t;
+}
+
+[[nodiscard]] double bezierProgress(double time, const BezierControlPoints& points) noexcept {
+    // A legal x curve is monotone. Bisect to solve x(t) = time even at horizontal tangents.
+    double lower = 0.0;
+    double upper = 1.0;
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const double t = (lower + upper) * 0.5;
+        const double x = cubicCoordinate(t, points.x1, points.x2);
+        if (x == time) return cubicCoordinate(t, points.y1, points.y2);
+        if (x < time) {
+            lower = t;
+        } else {
+            upper = t;
+        }
+    }
+    return cubicCoordinate((lower + upper) * 0.5, points.y1, points.y2);
+}
 
 }  // namespace
 
@@ -48,13 +71,35 @@ std::optional<AnimatableProperty> parseAnimatableProperty(std::string_view name)
 }
 
 std::string_view interpolationName(Interpolation interpolation) noexcept {
-    return interpolation == Interpolation::Smooth ? "smooth" : "linear";
+    switch (interpolation) {
+        case Interpolation::Linear:
+            return "linear";
+        case Interpolation::Smooth:
+            return "smooth";
+        case Interpolation::Hold:
+            return "hold";
+        case Interpolation::Bezier:
+            return "bezier";
+    }
+    return "linear";
 }
 
 std::optional<Interpolation> parseInterpolation(std::string_view name) {
     if (name == "linear") return Interpolation::Linear;
     if (name == "smooth") return Interpolation::Smooth;
+    if (name == "hold") return Interpolation::Hold;
+    if (name == "bezier") return Interpolation::Bezier;
     return std::nullopt;
+}
+
+bool BezierControlPoints::isValid() const noexcept {
+    return x1 >= 0.0 && x1 <= 1.0 && x2 >= 0.0 && x2 <= 1.0 && std::isfinite(y1) &&
+           std::isfinite(y2);
+}
+
+bool Keyframe::hasValidInterpolation() const noexcept {
+    if (interpolation == Interpolation::Bezier) return bezier && bezier->isValid();
+    return !bezier;
 }
 
 void sortKeyframes(std::vector<Keyframe>& keyframes) {
@@ -89,17 +134,24 @@ std::optional<double> evaluateKeyframeTrack(const KeyframeTrack& track, Duration
     const auto next =
         std::lower_bound(track.keyframes.begin(), track.keyframes.end(), position,
                          [](const Keyframe& frame, Duration p) { return frame.time < p; });
+    if (position == next->time) return next->value;
     const auto previous = std::prev(next);
+    if (previous->interpolation == Interpolation::Hold) return previous->value;
 
     const std::int64_t span = next->time.ticks() - previous->time.ticks();
     if (span <= 0) return next->value;  // coincident times; sortKeyframes should have removed these
 
-    const double t =
-        static_cast<double>(position.ticks() - previous->time.ticks()) / static_cast<double>(span);
+    const double t = std::clamp(
+        static_cast<double>(position.ticks() - previous->time.ticks()) / static_cast<double>(span),
+        0.0, 1.0);
     // The segment's shape is held on its EARLIER keyframe, so `previous` decides.
-    const double eased = previous->interpolation == Interpolation::Smooth
-                             ? smoothstep(std::clamp(t, 0.0, 1.0))
-                             : std::clamp(t, 0.0, 1.0);
+    double eased = t;
+    if (previous->interpolation == Interpolation::Smooth) {
+        eased = smoothstep(t);
+    } else if (previous->interpolation == Interpolation::Bezier &&
+               previous->hasValidInterpolation()) {
+        eased = bezierProgress(t, *previous->bezier);
+    }
     return previous->value + (next->value - previous->value) * eased;
 }
 

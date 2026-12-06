@@ -216,6 +216,12 @@ public:
             }
             return Result<services::ImportedAsset>(std::move(asset));
         };
+        hooks.relinkMedia = [describe = hooks.importMedia](const Uuid& assetId,
+                                                           const std::filesystem::path& path) {
+            auto result = describe(path);
+            result.value().assetId = assetId;
+            return result;
+        };
         // generation.list_models's real hook needs only the catalog (pure,
         // in-tree data — no FFmpeg, no network), so it is wired for real here
         // rather than stubbed, matching this fixture's own stated goal: observe
@@ -383,6 +389,12 @@ private:
     // Requirement). media.set_tags looks its asset up through mediaLibrary(),
     // not Project.assets, so it needs its own real asset registered there.
     const Uuid taggedAsset = observer.registerMediaLibraryAsset();
+    services::Json relink = object();
+    relink.set("assetId", taggedAsset.toString());
+    relink.set("path", std::string{"/media/replacement.mp4"});
+    observer.run("media.relink", relink);
+    relink.set("path", std::string{"/media/replacement.wav"});
+    observer.run("media.relink", relink);
     services::Json setTags = object();
     setTags.set("assetId", taggedAsset.toString());
     services::Json tags = services::Json::array();
@@ -683,6 +695,17 @@ private:
     observer.run("edit.undo", object());
     observer.run("edit.redo", object());
 
+    const services::Json timeline = observer.run("timeline.read", object());
+    services::Json edit = object();
+    edit.set("name", std::string{"timeline.add_marker"});
+    edit.set("arguments", addMarkerArgs);
+    services::Json edits = services::Json::array();
+    edits.push_back(std::move(edit));
+    services::Json batch = object();
+    batch.set("expectedRevision", timeline.intOr("revision"));
+    batch.set("edits", std::move(edits));
+    observer.run("edit.apply_batch", batch);
+
     const std::filesystem::path document = scratchDirectory / "documentation-check.palmier";
     observer.run("project.save", with("path", services::Json(document.string())));
     observer.run("project.open", with("path", services::Json(document.string())));
@@ -755,13 +778,14 @@ inline const CheckRun& checkRun() {
         append(out.defects, testsupport::checkSettings(out.settings, liveSettings()));
         append(out.defects, testsupport::checkResultFields(out.tools, out.observed));
 
-        // The two hook-owned payloads, against the field names their real rendering
-        // function sets.
+        // Check hook-owned payloads against the public field names their real handlers set.
         const std::vector<std::pair<std::string, std::pair<std::string, std::string>>> hookOwned{
             {"timeline.export",
              {"src/services/ExportToolSurface.cpp", "Json exportOutcomeToJson("}},
             {"generation.generate",
-             {"src/app/ApplicationCompositionHooks.cpp", "makeGenerateHook("}}};
+             {"src/app/ApplicationCompositionHooks.cpp", "makeGenerateHook("}},
+            {"timeline.capture_frame",
+             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureFrameHook("}}};
         for (const auto& [toolName, where] : hookOwned) {
             const testsupport::FunctionFieldScan scan = testsupport::scanJsonSetFields(
                 testsupport::readWholeFile(sourcePath(where.first)), where.second);

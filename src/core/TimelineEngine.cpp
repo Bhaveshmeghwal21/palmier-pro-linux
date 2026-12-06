@@ -36,6 +36,39 @@ namespace palmier {
 
 namespace {
 
+class BatchEdit final : public EditCommand {
+public:
+    explicit BatchEdit(std::vector<std::unique_ptr<EditCommand>> commands)
+        : commands_(std::move(commands)) {}
+
+    std::string_view name() const noexcept override { return "EditBatch"; }
+
+    Result<void> apply(Project& project) override {
+        Project staged = project;
+        for (auto& command : commands_) {
+            if (auto result = command->apply(staged); result.isError()) {
+                return result;
+            }
+        }
+        project = std::move(staged);
+        return ok();
+    }
+
+    Result<void> revert(Project& project) override {
+        Project staged = project;
+        for (auto it = commands_.rbegin(); it != commands_.rend(); ++it) {
+            if (auto result = (*it)->revert(staged); result.isError()) {
+                return result;
+            }
+        }
+        project = std::move(staged);
+        return ok();
+    }
+
+private:
+    std::vector<std::unique_ptr<EditCommand>> commands_;
+};
+
 // Compare two effects for the purpose of change detection.
 bool effectsEqual(const Effect& a, const Effect& b) {
     return a.id == b.id && a.type == b.type && a.parameters == b.parameters;
@@ -57,6 +90,7 @@ bool transitionsEqual(const std::optional<Transition>& a,
 // classify a clip present in both the before and after projects as "modified".
 bool clipsEqual(const Clip& a, const Clip& b) {
     if (!(a.id == b.id) || a.assetRef != b.assetRef ||
+        a.assetRef.sourcePath != b.assetRef.sourcePath ||
         a.timelineStart != b.timelineStart || a.sourceIn != b.sourceIn ||
         a.sourceOut != b.sourceOut || a.gain != b.gain || a.opacity != b.opacity) {
         return false;
@@ -253,12 +287,54 @@ CommandResult TimelineEngine::apply(std::unique_ptr<EditCommand> cmd) {
 
     // 3. Success: record the command for undo, then notify observers with a
     //    granular ChangeSet before returning.
-    undoStack_.record(std::move(cmd));
-    notifyObservers(buildChangeSet(before, project_, ChangeOrigin::Apply, description));
+    if (batchCommands_ != nullptr) {
+        batchCommands_->push_back(std::move(cmd));
+    } else {
+        undoStack_.record(std::move(cmd));
+        notifyObservers(buildChangeSet(before, project_, ChangeOrigin::Apply, description));
+    }
     return CommandResult::applied(std::move(description));
 }
 
+CommandResult TimelineEngine::applyBatch(const std::function<Result<void>()>& edits) {
+    if (batchCommands_ != nullptr) {
+        return CommandResult::failed(failedPrecondition("an edit batch is already active"));
+    }
+    if (!edits) {
+        return CommandResult::failed(invalidArgument("edit batch callback is empty"));
+    }
+
+    Project before = project_;
+    std::vector<std::unique_ptr<EditCommand>> commands;
+    batchCommands_ = &commands;
+    Result<void> result;
+    try {
+        result = edits();
+    } catch (...) {
+        batchCommands_ = nullptr;
+        project_ = std::move(before);
+        throw;
+    }
+    batchCommands_ = nullptr;
+    if (result.isError()) {
+        project_ = std::move(before);
+        return CommandResult::failed(std::move(result).error());
+    }
+    if (commands.empty()) {
+        return CommandResult::noOp("No edits were applied");
+    }
+
+    auto batch = std::make_unique<BatchEdit>(std::move(commands));
+    const std::string description(batch->name());
+    undoStack_.record(std::move(batch));
+    notifyObservers(buildChangeSet(before, project_, ChangeOrigin::Apply, description));
+    return CommandResult::applied(description);
+}
+
 CommandResult TimelineEngine::undo() {
+    if (batchCommands_ != nullptr) {
+        return CommandResult::failed(failedPrecondition("cannot undo during an edit batch"));
+    }
     Project before = project_;
     CommandResult result = undoStack_.undo(project_);
     if (result.changed()) {
@@ -268,6 +344,9 @@ CommandResult TimelineEngine::undo() {
 }
 
 CommandResult TimelineEngine::redo() {
+    if (batchCommands_ != nullptr) {
+        return CommandResult::failed(failedPrecondition("cannot redo during an edit batch"));
+    }
     Project before = project_;
     CommandResult result = undoStack_.redo(project_);
     if (result.changed()) {
@@ -277,6 +356,9 @@ CommandResult TimelineEngine::redo() {
 }
 
 CommandResult TimelineEngine::reset(Project initial) {
+    if (batchCommands_ != nullptr) {
+        return CommandResult::failed(failedPrecondition("cannot reset during an edit batch"));
+    }
     // A project load is committed only if the incoming value is itself a legal
     // timeline; otherwise the current project and both histories are untouched.
     if (Result<void> invariants = checkTimelineInvariants(initial); invariants.isError()) {

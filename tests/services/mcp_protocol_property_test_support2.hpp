@@ -143,13 +143,32 @@ struct Invocation {
     const Project project = session.engine().snapshot();
 
     Json args = Json::object();
+    if (name == kReadTimeline) {
+        if (*rc::gen::arbitrary<bool>()) {
+            args.set("rangeStartNs", std::int64_t{0});
+            args.set("rangeEndNs", std::int64_t{1'000'000'000});
+        }
+        return Invocation{name, std::move(args)};
+    }
+    if (name == "edit.apply_batch") {
+        Json arguments = Json::object();
+        arguments.set("timelineNs", std::int64_t{0});
+        Json edit = Json::object();
+        edit.set("name", "timeline.add_marker");
+        edit.set("arguments", std::move(arguments));
+        Json edits = Json::array();
+        edits.push_back(std::move(edit));
+        args.set("expectedRevision", static_cast<std::int64_t>(session.revision()));
+        args.set("edits", std::move(edits));
+        return Invocation{name, std::move(args)};
+    }
 
     // The arg-less tools, and the hook-backed tools, take their arguments straight
     // from the schema. `edit.undo` / `edit.redo` (task 10.1) belong here: they take
     // no arguments and an empty history is the engine's documented successful
     // no-op, never an error, so they are applicable to every generated project.
-    if (name == kReadTimeline || name == kProjectInfo || name == kMediaList || name == kUndo ||
-        name == kRedo || isHookBacked(name)) {
+    if (name == kProjectInfo || name == kMediaList || name == kUndo || name == kRedo ||
+        isHookBacked(name)) {
         return Invocation{name, schemaValidArgs(tool, scratch)};
     }
 

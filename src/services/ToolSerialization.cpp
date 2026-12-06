@@ -46,6 +46,24 @@ Json serializeTransition(const Transition& t) {
     return out;
 }
 
+Json serializeKeyframeTrack(const KeyframeTrack& track) {
+    Json points = Json::array();
+    for (const Keyframe& frame : track.keyframes) {
+        Json point = Json::object({{"timeNs", frame.time.nanoseconds()},
+                                   {"value", frame.value},
+                                   {"interpolation", interpolationName(frame.interpolation)}});
+        if (const auto& bezier = frame.bezier) {
+            point.set("bezier", Json::object({{"x1", bezier->x1},
+                                              {"y1", bezier->y1},
+                                              {"x2", bezier->x2},
+                                              {"y2", bezier->y2}}));
+        }
+        points.push_back(std::move(point));
+    }
+    return Json::object(
+        {{"property", animatablePropertyName(track.property)}, {"keyframes", std::move(points)}});
+}
+
 Json serializeClip(const Clip& clip) {
     Json out = Json::object();
     out.set("id", clip.id.toString());
@@ -61,6 +79,12 @@ Json serializeClip(const Clip& clip) {
     Json effects = Json::array();
     for (const Effect& e : clip.effects) effects.push_back(serializeEffect(e));
     out.set("effects", std::move(effects));
+
+    Json keyframes = Json::array();
+    for (const KeyframeTrack& track : clip.keyframes) {
+        keyframes.push_back(serializeKeyframeTrack(track));
+    }
+    out.set("keyframes", std::move(keyframes));
 
     if (clip.transitionIn.has_value()) {
         out.set("transitionIn", serializeTransition(*clip.transitionIn));

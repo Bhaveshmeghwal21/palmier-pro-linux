@@ -275,6 +275,16 @@ Clip readClip(const JsonValue& v) {
                     fail("keyframe names an unknown interpolation '" + interpName + "'");
                 }
                 frame.interpolation = *interp;
+                if (const JsonValue* bezier = point.find("bezier")) {
+                    requireObject(*bezier, "a keyframe's bezier control points");
+                    frame.bezier = BezierControlPoints{
+                        requireDouble(*bezier, "x1"), requireDouble(*bezier, "y1"),
+                        requireDouble(*bezier, "x2"), requireDouble(*bezier, "y2")};
+                }
+                if (!frame.hasValidInterpolation()) {
+                    fail("'bezier' control points are required for bezier interpolation only, "
+                         "with x coordinates in [0, 1] and finite y coordinates");
+                }
                 track.keyframes.push_back(frame);
             }
             sortKeyframes(track.keyframes);

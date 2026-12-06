@@ -9,10 +9,10 @@
 // services/ToolRegistry.hpp. Every definition below was moved rather than
 // rewritten, so the surface this file contributes is byte-identical to before.
 //
-// One include, because ToolRegistryInternal.hpp states the surface's shared
-// dependency set once for all of these files.
-
 #include "services/ToolRegistryInternal.hpp"
+
+#include <algorithm>
+#include <limits>
 
 namespace palmier::services::detail {
 
@@ -20,12 +20,35 @@ Tool makeReadTool(ProjectSession* session) {
     Tool t;
     t.name = kReadTimeline;
     t.description = "Read the current project timeline (tracks, clips, effects, transitions).";
-    // No arguments: the rendered schema is an empty object schema, and (unlike the
-    // hand-written `additionalProperties: true` form it replaces) an unknown key is
-    // now rejected rather than silently ignored (Requirement 9.9).
-    t.handler = [session](const Json&) -> Result<Json> {
+    t.schema.arg(intArg("rangeStartNs", false, "First included timeline instant in nanoseconds.", 0))
+        .arg(intArg("rangeEndNs", false, "First excluded timeline instant in nanoseconds.", 1));
+    t.handler = [session, schema = t.schema](const Json& input) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kReadTimeline));
-        return serializeProject(session->engine().snapshot());
+        if (auto valid = schema.validate(input); valid.isError()) {
+            return err<Json>(std::move(valid).error());
+        }
+        Project project = session->engine().snapshot();
+        const auto duration = timelineDuration(project).nanoseconds();
+        if (input.contains("rangeStartNs") || input.contains("rangeEndNs")) {
+            const auto start = Duration::fromNanoseconds(input.intOr("rangeStartNs", 0));
+            const auto end = Duration::fromNanoseconds(
+                input.intOr("rangeEndNs", std::numeric_limits<std::int64_t>::max()));
+            if (start >= end) {
+                return err<Json>(invalidArgument("rangeEndNs must be greater than rangeStartNs"));
+            }
+            for (Track& track : project.tracks) {
+                std::erase_if(track.clips, [start, end](const Clip& clip) {
+                    return clip.timelineEnd() <= start || clip.timelineStart >= end;
+                });
+            }
+            std::erase_if(project.markers, [start, end](const Marker& marker) {
+                return marker.timelineNs < start || marker.timelineNs >= end;
+            });
+        }
+        Json output = serializeProject(project);
+        output.set("durationNs", static_cast<std::int64_t>(duration));
+        output.set("revision", static_cast<std::int64_t>(session->revision()));
+        return output;
     };
     return t;
 }
@@ -81,7 +104,13 @@ Tool makeAddClipTool(ProjectSession* session) {
         } else {
             clip.id = Uuid::generateV4();
         }
-        clip.assetRef = MediaAssetRef(assetId.value(), in.stringOr("sourcePath"));
+        std::string sourcePath = in.stringOr("sourcePath");
+        if (sourcePath.empty()) {
+            if (const auto asset = session->mediaLibrary().asset(assetId.value())) {
+                sourcePath = asset->sourcePath;
+            }
+        }
+        clip.assetRef = MediaAssetRef(assetId.value(), std::move(sourcePath));
         clip.timelineStart = Duration::fromNanoseconds(in.intOr("timelineStartNs", 0));
         clip.sourceIn = Duration::fromNanoseconds(sourceIn);
         clip.sourceOut = Duration::fromNanoseconds(sourceOut.value());
@@ -246,9 +275,8 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
     t.name = kSetKeyframes;
     t.description = "Animate one of a clip's properties over the timeline.";
     // Replaces the property's whole keyframe list, so the call is idempotent and an empty list
-    // clears the animation. `property` and each entry's `interpolation` are closed value sets, so
-    // they are declared as such; that the array holds objects with the right members is checked by
-    // the handler, which is documented gap class 2 (an array's item shape is inexpressible).
+    // clears the animation. The schema describes the keyframe fields and the handler validates
+    // each entry because ToolSchema cannot declare an array's item shape.
     t.schema.arg(uuidArg("clipId", true, "UUID of the clip to animate."))
         .arg(ArgSpec{.name = "property",
                      .kind = JsonKind::String,
@@ -259,8 +287,11 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
                      .kind = JsonKind::Array,
                      .required = true,
                      .description =
-                         "Objects with timeNs and value, and an optional interpolation "
-                         "of 'linear' or 'smooth'. An empty array clears the animation."});
+                         "Objects with timeNs and value. Interpolation to the next keyframe can "
+                         "be 'linear' (default), 'smooth', 'hold', or 'bezier'. Only 'bezier' "
+                         "requires a bezier object with x1, y1, x2, y2. The x coordinates must be "
+                         "in [0, 1] and the y coordinates must be finite. An empty array clears "
+                         "the animation."});
     t.handler = [session](const Json& in) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kSetKeyframes));
         TimelineEngine& engine = session->engine();
@@ -286,10 +317,10 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
             }
             const Json* timeNs = entry.find("timeNs");
             const Json* value = entry.find("value");
-            if (timeNs == nullptr || !timeNs->isNumber() || value == nullptr ||
-                !value->isNumber()) {
-                return err<Json>(
-                    invalidArgument("every keyframe needs a numeric 'timeNs' and 'value'"));
+            if (timeNs == nullptr || !timeNs->isInt() || value == nullptr || !value->isNumber() ||
+                !std::isfinite(value->asDouble())) {
+                return err<Json>(invalidArgument(
+                    "every keyframe needs an integer 'timeNs' and a finite 'value'"));
             }
             Keyframe frame;
             frame.time = Duration::fromNanoseconds(timeNs->asInt());
@@ -297,13 +328,30 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
                 return err<Json>(invalidArgument("a keyframe's 'timeNs' must be >= 0"));
             }
             frame.value = value->asDouble();
-            const std::optional<Interpolation> interpolation =
-                parseInterpolation(entry.stringOr("interpolation", "linear"));
-            if (!interpolation.has_value()) {
-                return err<Json>(
-                    invalidArgument("a keyframe's 'interpolation' must be 'linear' or 'smooth'"));
+            if (const Json* mode = entry.find("interpolation")) {
+                const auto interpolation =
+                    mode->isString() ? parseInterpolation(mode->asString()) : std::nullopt;
+                if (!interpolation) {
+                    return err<Json>(invalidArgument(
+                        "a keyframe's 'interpolation' must be 'linear', 'smooth', 'hold', or "
+                        "'bezier'"));
+                }
+                frame.interpolation = *interpolation;
             }
-            frame.interpolation = *interpolation;
+            if (const Json* bezier = entry.find("bezier")) {
+                if (!bezier->isObject()) {
+                    return err<Json>(invalidArgument("a keyframe's 'bezier' must be an object"));
+                }
+                const double invalid = std::numeric_limits<double>::quiet_NaN();
+                frame.bezier = BezierControlPoints{
+                    bezier->doubleOr("x1", invalid), bezier->doubleOr("y1", invalid),
+                    bezier->doubleOr("x2", invalid), bezier->doubleOr("y2", invalid)};
+            }
+            if (!frame.hasValidInterpolation()) {
+                return err<Json>(invalidArgument(
+                    "'bezier' requires numeric x1, y1, x2, and y2 for bezier interpolation only, "
+                    "with x coordinates in [0, 1] and finite y coordinates"));
+            }
             keyframes.push_back(frame);
         }
 

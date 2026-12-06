@@ -46,6 +46,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "core/ChangeSet.hpp"
 #include "core/Clip.hpp"
@@ -102,6 +103,11 @@ public:
     ///   * success                    -> command recorded for undo, a ChangeSet is
     ///                                  emitted, CommandResult::applied returned.
     [[nodiscard]] CommandResult apply(std::unique_ptr<EditCommand> cmd);
+
+    /// Run a group of ordinary apply() calls on the owning thread. The callback
+    /// must return the first failure and perform only timeline edits. Success
+    /// publishes one change and one undo entry. Failure publishes neither.
+    [[nodiscard]] CommandResult applyBatch(const std::function<Result<void>()>& edits);
 
     /// Revert the most recently applied command (Requirement 2.9). Empty history
     /// is a no-op with an indication (Requirement 2.10). On a real change a
@@ -170,6 +176,7 @@ private:
     Project                          project_;
     UndoRedoStack                    undoStack_;
     std::shared_ptr<ObserverRegistry> observers_;
+    std::vector<std::unique_ptr<EditCommand>>* batchCommands_ = nullptr;
 };
 
 // --- Free functions (shared with commands, persistence, and tests) ---------

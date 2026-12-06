@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,7 +141,7 @@ struct ToolExpectation {
 /// and now says so.
 std::vector<ToolExpectation> expectedSurface() {
     return {
-        {"timeline.read", {}},
+        {"timeline.read", {{"rangeStartNs", "integer", false}, {"rangeEndNs", "integer", false}}},
         // Tasks 4.3-4.5 — the session, media-library and track tools, with exactly
         // the arguments the design's tool table gives them (Requirement 3.1).
         {"project.create",
@@ -159,6 +160,7 @@ std::vector<ToolExpectation> expectedSurface() {
           {"colorSpace", "string", false}}},
         {"media.import", {{"path", "string", true}}},
         {"media.list", {}},
+        {"media.relink", {{"assetId", "string", true}, {"path", "string", true}}},
         // Usable-editor tasks.md task 15 — media organisation; no dedicated
         // Requirement. Argument order matches makeMediaSetTagsTool's schema
         // declaration exactly.
@@ -316,10 +318,11 @@ std::vector<ToolExpectation> expectedSurface() {
         // makeTranscribeToCaptionsTool's schema declaration exactly.
         {"timeline.transcribe_to_captions",
          {{"sourceClipId", "string", true}, {"captionTrackId", "string", true}}},
-        // Usable-editor tasks.md task 14 — still-frame capture. Argument order
-        // matches makeCaptureFrameTool's schema declaration exactly.
+        // Still-frame capture as a file or an inline PNG preview.
         {"timeline.capture_frame",
-         {{"outputPath", "string", true}, {"positionNs", "integer", true}}},
+         {{"outputPath", "string", false},
+          {"positionNs", "integer", true},
+          {"mode", "string", false}}},
         // Task 9.7 — `timeline.export` is now wired to services::ExportCoordinator,
         // and Requirement 7.2 lists what a caller may ask for: "an output path,
         // container format, video codec, resolution, frame rate and bit rate".
@@ -347,6 +350,10 @@ std::vector<ToolExpectation> expectedSurface() {
         // Neither takes an argument.
         {"edit.undo", {}},
         {"edit.redo", {}},
+        {"edit.apply_batch",
+         {{"expectedRevision", "integer", true},
+          {"edits", "array", true},
+          {"requestId", "string", false}}},
     };
 }
 
@@ -734,6 +741,90 @@ TEST(ToolRegistrySchema, CrossFieldSourceRangeRuleRemainsHandlerEnforced) {
     EXPECT_EQ(rejected.error().code(), ErrorCode::InvalidArgument);
 }
 
+TEST(ToolRegistrySchema, SetKeyframesAcceptsBezierAndHoldOnTheSameTrack) {
+    Uuid trackId, assetId;
+    ProjectSession session;
+    seedSession(session, makeProject(trackId, assetId));
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    const auto added = registry.invoke("timeline.add_clip", addClipArgs(trackId, assetId));
+    ASSERT_TRUE(added.isOk()) << added.error().toString();
+
+    const Json controls = Json::object({{"x1", 0.0}, {"y1", 1.0}, {"x2", 0.0}, {"y2", 1.0}});
+    const Json points = Json::array({
+        Json::object(
+            {{"timeNs", 0}, {"value", 0.0}, {"interpolation", "bezier"}, {"bezier", controls}}),
+        Json::object({{"timeNs", 800'000'000}, {"value", 1.0}, {"interpolation", "hold"}}),
+        Json::object({{"timeNs", 1'000'000'000}, {"value", 0.5}}),
+    });
+    const Json args = Json::object({{"clipId", added.value().stringOr("clipId")},
+                                    {"property", "opacity"},
+                                    {"keyframes", points}});
+    const auto animated = registry.invoke("timeline.set_keyframes", args);
+    ASSERT_TRUE(animated.isOk()) << animated.error().toString();
+    EXPECT_EQ(animated.value().intOr("keyframeCount"), 3);
+
+    const Project snapshot = session.engine().snapshot();
+    const auto& tracks = snapshot.tracks.front().clips.front().keyframes;
+    EXPECT_NEAR(evaluateProperty(tracks, AnimatableProperty::Opacity,
+                                 Duration::fromMilliseconds(100), -1.0),
+                0.875, 1e-9);
+    EXPECT_DOUBLE_EQ(evaluateProperty(tracks, AnimatableProperty::Opacity,
+                                      Duration::fromMilliseconds(900), -1.0),
+                     1.0);
+
+    const auto read = registry.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(read.isOk()) << read.error().toString();
+    const Json* serializedTracks = read.value().find("tracks");
+    ASSERT_NE(serializedTracks, nullptr);
+    ASSERT_EQ(serializedTracks->asArray().size(), 1u);
+    const Json* serializedClips = serializedTracks->asArray().front().find("clips");
+    ASSERT_NE(serializedClips, nullptr);
+    ASSERT_EQ(serializedClips->asArray().size(), 1u);
+    const Json* serializedAnimation = serializedClips->asArray().front().find("keyframes");
+    ASSERT_NE(serializedAnimation, nullptr);
+    Json expectedPoints = points;
+    expectedPoints.asArray().back().set("interpolation", "linear");
+    EXPECT_EQ(
+        *serializedAnimation,
+        Json::array({Json::object({{"property", "opacity"}, {"keyframes", expectedPoints}})}));
+}
+
+TEST(ToolRegistrySchema, SetKeyframesRejectsMalformedInterpolationWithoutEditingTheProject) {
+    Uuid trackId, assetId;
+    ProjectSession session;
+    seedSession(session, makeProject(trackId, assetId));
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    const auto added = registry.invoke("timeline.add_clip", addClipArgs(trackId, assetId));
+    ASSERT_TRUE(added.isOk()) << added.error().toString();
+    const auto undoDepth = session.engine().undoDepth();
+    const Json point = Json::object({{"timeNs", 0}, {"value", 0.5}});
+    const Json nonFinite = Json::object(
+        {{"x1", 0.0}, {"y1", std::numeric_limits<double>::infinity()}, {"x2", 1.0}, {"y2", 1.0}});
+    const Json outOfRange = Json::object({{"x1", 0.0}, {"y1", 0.0}, {"x2", 1.1}, {"y2", 1.0}});
+    const Json incomplete = Json::object({{"x1", 0.0}, {"y1", 0.0}, {"x2", 1.0}});
+    const auto checkInvalid = [&](Json badPoint) {
+        const Json args = Json::object({{"clipId", added.value().stringOr("clipId")},
+                                        {"property", "opacity"},
+                                        {"keyframes", Json::array({point, std::move(badPoint)})}});
+        const auto rejected = registry.invoke("timeline.set_keyframes", args);
+        ASSERT_TRUE(rejected.isError());
+        EXPECT_EQ(rejected.error().code(), ErrorCode::InvalidArgument);
+    };
+    Json badPoint = point;
+    checkInvalid(badPoint.set("interpolation", true));
+    checkInvalid(badPoint.set("interpolation", "bezier"));
+    checkInvalid(badPoint.set("bezier", incomplete));
+    checkInvalid(badPoint.set("bezier", outOfRange));
+    checkInvalid(badPoint.set("bezier", nonFinite));
+    checkInvalid(badPoint.set("interpolation", "hold"));
+    badPoint = point;
+    checkInvalid(badPoint.set("timeNs", 0.5));
+    badPoint = point;
+    checkInvalid(badPoint.set("value", std::numeric_limits<double>::infinity()));
+    EXPECT_EQ(session.engine().undoDepth(), undoDepth);
+    EXPECT_TRUE(session.engine().snapshot().tracks.front().clips.front().keyframes.empty());
+}
+
 // ---------------------------------------------------------------------------
 // Task 9.7 — the arguments `timeline.export` gained when the hook was wired to
 // services::ExportCoordinator, and the bounds `width`/`height` gained.
@@ -804,6 +895,100 @@ TEST(ToolRegistrySchema, ExportPublishesTheRequirement72ArgumentsAndTheirRanges)
     Json notABool = full;
     notABool.set("overwrite", std::string("yes"));
     EXPECT_TRUE(exportTool->schema.validate(notABool).isError());
+}
+
+Json batchEdit(const std::string& tool, Json arguments) {
+    Json edit = Json::object();
+    edit.set("name", tool);
+    edit.set("arguments", std::move(arguments));
+    return edit;
+}
+
+TEST(AgentTimelineRead, LimitsClipsToARequestedRangeWithoutChangingCoordinates) {
+    Uuid trackId, assetId;
+    ProjectSession session;
+    seedSession(session, makeProject(trackId, assetId));
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    Json clip = addClipArgs(trackId, assetId);
+    ASSERT_TRUE(registry.invoke("timeline.add_clip", clip).isOk());
+    clip.set("timelineStartNs", std::int64_t{1'000'000'000});
+    clip.set("sourceOutNs", std::int64_t{2'000'000'000});
+    const auto second = registry.invoke("timeline.add_clip", clip);
+    ASSERT_TRUE(second.isOk());
+
+    Json args = Json::object();
+    args.set("rangeStartNs", std::int64_t{1'000'000'000});
+    args.set("rangeEndNs", std::int64_t{1'500'000'000});
+    const auto read = registry.invoke("timeline.read", args);
+    ASSERT_TRUE(read.isOk());
+    const auto& output = read.value();
+    const auto& clips = output.find("tracks")->asArray().at(0).find("clips")->asArray();
+    ASSERT_EQ(clips.size(), 1u);
+    EXPECT_EQ(clips[0].stringOr("id"), second.value().stringOr("clipId"));
+    EXPECT_EQ(clips[0].intOr("timelineStartNs"), 1'000'000'000);
+    EXPECT_EQ(clips[0].intOr("durationNs"), 2'000'000'000);
+    EXPECT_EQ(output.intOr("durationNs"), 3'000'000'000);
+}
+
+TEST(AgentEditBatch, CommitsOnceAndOneUndoRevertsAllEdits) {
+    ProjectSession session;
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    const Result<Json> before = registry.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(before.isOk());
+    ASSERT_NE(before.value().find("revision"), nullptr);
+    Json track = Json::object();
+    track.set("kind", "video");
+    Json edits = Json::array();
+    edits.push_back(batchEdit("timeline.add_track", track));
+    edits.push_back(batchEdit("timeline.add_track", track));
+    Json request = Json::object();
+    request.set("expectedRevision", before.value().intOr("revision"));
+    request.set("edits", std::move(edits));
+    request.set("requestId", Uuid::generateV4().toString());
+
+    const Result<Json> applied = registry.invoke("edit.apply_batch", request);
+    ASSERT_TRUE(applied.isOk());
+    EXPECT_EQ(applied.value().intOr("revision"), before.value().intOr("revision") + 1);
+    EXPECT_EQ(applied.value().find("results")->asArray().size(), 2u);
+    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
+    EXPECT_EQ(session.engine().undoDepth(), 1u);
+    const auto retry = registry.invoke("edit.apply_batch", request);
+    ASSERT_TRUE(retry.isOk());
+    EXPECT_EQ(retry.value(), applied.value());
+    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
+    EXPECT_EQ(session.engine().undoDepth(), 1u);
+    EXPECT_TRUE(session.engine().undo().changed());
+    EXPECT_TRUE(session.engine().snapshot().tracks.empty());
+    EXPECT_TRUE(registry.invoke("edit.apply_batch", request).isError());
+    EXPECT_TRUE(session.engine().redo().changed());
+    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
+}
+
+TEST(AgentEditBatch, InvalidLaterEditPreservesStateAndRedoHistory) {
+    ProjectSession session;
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    Json track = Json::object();
+    track.set("kind", "video");
+    ASSERT_TRUE(registry.invoke("timeline.add_track", track).isOk());
+    ASSERT_TRUE(session.engine().undo().changed());
+    const auto revision = static_cast<std::int64_t>(session.revision());
+
+    Json remove = Json::object();
+    remove.set("trackId", Uuid::generateV4().toString());
+    Json edits = Json::array();
+    edits.push_back(batchEdit("timeline.add_track", track));
+    edits.push_back(batchEdit("timeline.remove_track", remove));
+    Json request = Json::object();
+    request.set("expectedRevision", revision);
+    request.set("edits", std::move(edits));
+
+    const Result<Json> failed = registry.invoke("edit.apply_batch", request);
+    ASSERT_TRUE(failed.isError());
+    EXPECT_NE(failed.error().message().find("edit 2"), std::string::npos);
+    EXPECT_EQ(static_cast<std::int64_t>(session.revision()), revision);
+    EXPECT_TRUE(session.engine().snapshot().tracks.empty());
+    EXPECT_EQ(session.engine().undoDepth(), 0u);
+    EXPECT_EQ(session.engine().redoDepth(), 1u);
 }
 
 }  // namespace
