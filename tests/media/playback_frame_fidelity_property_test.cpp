@@ -159,7 +159,7 @@ TEST(DecoderClipFrameProvider, SourcePathChangeReopensTheDecoderForTheSameAsset)
     SyntheticAsset replacement = fx.asset;
     replacement.path += "-replacement";
     replacement.salt += 100;
-    DecoderTeardownQueue     teardown;
+    DecoderTeardownQueue teardown;
     DecoderClipFrameProvider provider(
         teardown, syntheticFactory({fx.asset, replacement}, fx.counters), unitOptions());
     Clip clip = fx.clipAt(0, 4);

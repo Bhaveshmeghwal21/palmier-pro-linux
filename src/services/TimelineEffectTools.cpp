@@ -30,9 +30,10 @@ Tool makeAddEffectTool(ProjectSession* session) {
         .arg(ArgSpec{.name = "type",
                      .kind = JsonKind::String,
                      .required = true,
-                     .description = "Effect type: brightness, contrast, blur, "
-                                    "crop_transform, color_grade, invert_colors, "
-                                    "tone_curve, lut, denoise, secondary_grade, custom.",
+                     .description =
+                         "Effect type: brightness, contrast, blur, "
+                         "crop_transform, color_grade, invert_colors, "
+                         "tone_curve, lut, denoise, secondary_grade, chroma_key, custom.",
                      .enumValues = effectTypeValues()})
         .arg(ArgSpec{.name = "parameters",
                      .kind = JsonKind::Object,

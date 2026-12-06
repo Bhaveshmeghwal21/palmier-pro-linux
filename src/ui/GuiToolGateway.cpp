@@ -45,6 +45,8 @@ std::string_view effectTypeName(EffectType type) noexcept {
             return "denoise";
         case EffectType::SecondaryGrade:
             return "secondary_grade";
+        case EffectType::ChromaKey:
+            return "chroma_key";
         case EffectType::Custom:
             return "custom";
     }

@@ -90,9 +90,9 @@ bool transitionsEqual(const std::optional<Transition>& a,
 // classify a clip present in both the before and after projects as "modified".
 bool clipsEqual(const Clip& a, const Clip& b) {
     if (!(a.id == b.id) || a.assetRef != b.assetRef ||
-        a.assetRef.sourcePath != b.assetRef.sourcePath ||
-        a.timelineStart != b.timelineStart || a.sourceIn != b.sourceIn ||
-        a.sourceOut != b.sourceOut || a.gain != b.gain || a.opacity != b.opacity) {
+        a.assetRef.sourcePath != b.assetRef.sourcePath || a.timelineStart != b.timelineStart ||
+        a.sourceIn != b.sourceIn || a.sourceOut != b.sourceOut || a.gain != b.gain ||
+        a.opacity != b.opacity) {
         return false;
     }
     if (a.effects.size() != b.effects.size()) {

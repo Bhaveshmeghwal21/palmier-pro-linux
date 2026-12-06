@@ -595,7 +595,7 @@ Append an effect to a clip's effect chain.
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
-| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `custom` |
+| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `custom` |
 | `parameters` | object | no | named numeric effect parameters; non-numeric members are ignored |
 
 An unknown `type` is rejected rather than silently becoming `custom`.
@@ -635,6 +635,10 @@ had never been passed. The defaults below are what an absent parameter falls bac
 | | `satMin` `satMax` | 0.0, 1.0 | Selected saturation band (HSV saturation). |
 | | `lumaMin` `lumaMax` | 0.0, 1.0 | Selected luma band (Rec.601). |
 | | `softness` | 0.0 | Feathering outside each band, 0.0–1.0. `0.0` is a hard edge. |
+| `chroma_key` | `keyR` `keyG` `keyB` | 0.0, 1.0, 0.0 | The background color to key in normalized RGB, clamped to 0–1. |
+| | `tolerance` | 0.1 | Fully transparent radius around the key chroma, clamped to 0–1. |
+| | `softness` | 0.1 | Width of the transition from transparent to original alpha, clamped to 0–1. |
+| | `spill` | 0.0 | Suppression of the dominant key color channel on soft edges, clamped to 0–1. |
 | `custom` | *(any)* | | Carries parameters for a kernel this build does not implement. |
 
 There is no `temperature`, `tint`, `scale`, `rotation` or `opacity` among these. Clip opacity is

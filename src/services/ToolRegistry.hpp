@@ -124,8 +124,8 @@ struct ToolRegistryHooks {
     using MediaImportHook =
         std::function<Result<ImportedAsset>(const std::filesystem::path& path)>;
 
-    using MediaRelinkHook =
-        std::function<Result<ImportedAsset>(const Uuid& assetId, const std::filesystem::path& path)>;
+    using MediaRelinkHook = std::function<Result<ImportedAsset>(const Uuid& assetId,
+                                                                const std::filesystem::path& path)>;
 
     /// Handles `generation.generate` (Requirement 6): validate + gate + generate
     /// + place. Typically an adapter over GenerativeMediaCoordinator (task 14.2).

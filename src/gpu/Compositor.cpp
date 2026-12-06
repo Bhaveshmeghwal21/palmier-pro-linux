@@ -14,6 +14,7 @@
 #include "gpu/Compositor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -600,6 +601,41 @@ void applySecondaryGrade(std::uint8_t* rgba, std::size_t pixels,
     }
 }
 
+void applyChromaKey(std::uint8_t* rgba, std::size_t pixels, const ChromaKeyValues& key) noexcept {
+    const double keyRedGreen = key.keyR - key.keyG;
+    const double keyBlueGreen = key.keyB - key.keyG;
+    const double keyRedBlue = key.keyR - key.keyB;
+    const std::array keyRgb{key.keyR, key.keyG, key.keyB};
+    const auto dominant = static_cast<std::size_t>(
+        std::max_element(keyRgb.cbegin(), keyRgb.cend()) - keyRgb.cbegin());
+    const auto second = (dominant + 1) % keyRgb.size();
+    const auto third = (dominant + 2) % keyRgb.size();
+    const bool despill =
+        key.spill > 0.0 && keyRgb[dominant] > std::max(keyRgb[second], keyRgb[third]);
+    for (std::size_t i = 0; i < pixels; ++i) {
+        std::uint8_t* pixel = rgba + i * 4;
+        const double redGreen = (pixel[0] - pixel[1]) / 255.0;
+        const double blueGreen = (pixel[2] - pixel[1]) / 255.0;
+        const double redBlue = (pixel[0] - pixel[2]) / 255.0;
+        // Channel differences respond to chroma and cancel a uniform brightness shift.
+        const double distance =
+            0.5 * std::max({std::abs(redGreen - keyRedGreen), std::abs(blueGreen - keyBlueGreen),
+                            std::abs(redBlue - keyRedBlue)});
+        if (distance <= key.tolerance) {
+            pixel[3] = 0;
+        } else if (key.softness > 0.0 && distance < key.tolerance + key.softness) {
+            const double edge = (distance - key.tolerance) / key.softness;
+            const double coverage = edge * edge * (3.0 - 2.0 * edge);
+            pixel[3] = toByte(pixel[3] * coverage);
+            if (despill) {
+                const int excess = pixel[dominant] - std::max(pixel[second], pixel[third]);
+                pixel[dominant] =
+                    toByte(pixel[dominant] - std::max(0, excess) * key.spill * (1.0 - coverage));
+            }
+        }
+    }
+}
+
 /// Requirement 10.3's fixed default burn-in style: white text, bottom-centred,
 /// a size proportional to neither font metrics nor canvas — TextRasterizer's
 /// own point-size field is an absolute value, so a single documented default
@@ -677,6 +713,9 @@ void applyEffectSoftware(const Effect& effect, std::uint8_t* rgba, std::uint32_t
             // the whole frame -- so an unset qualifier narrows nothing rather than
             // selecting nothing.
             applySecondaryGrade(rgba, pixels, secondaryGradeValues(effect));
+            break;
+        case EffectType::ChromaKey:
+            applyChromaKey(rgba, pixels, chromaKeyValues(effect));
             break;
         case EffectType::Custom:
             // A Custom effect's behavior comes entirely from a caller-registered

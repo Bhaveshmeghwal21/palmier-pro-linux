@@ -103,6 +103,8 @@ std::string_view effectTypeKey(EffectType t) {
             return "denoise";
         case EffectType::SecondaryGrade:
             return "secondary_grade";
+        case EffectType::ChromaKey:
+            return "chroma_key";
     }
     return "custom";
 }
@@ -119,6 +121,7 @@ std::optional<EffectType> effectTypeFromKey(std::string_view k) {
     if (k == "lut") return EffectType::Lut;
     if (k == "denoise") return EffectType::Denoise;
     if (k == "secondary_grade") return EffectType::SecondaryGrade;
+    if (k == "chroma_key") return EffectType::ChromaKey;
     return std::nullopt;
 }
 

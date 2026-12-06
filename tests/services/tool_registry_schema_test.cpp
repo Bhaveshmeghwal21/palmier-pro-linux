@@ -564,7 +564,7 @@ TEST(ToolRegistrySchema, ClosedValueSetsArePublished) {
     EXPECT_EQ(enumValues(*effect.find("properties")->find("type")),
               (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform",
                                         "color_grade", "invert_colors", "tone_curve", "lut",
-                                        "denoise", "secondary_grade", "custom"}));
+                                        "denoise", "secondary_grade", "chroma_key", "custom"}));
 
     // Requirement 8.1: the advertised set must be EXACTLY the core's set. The list above pins
     // the names and their order; this pins the COUNT against the enum itself, so adding an

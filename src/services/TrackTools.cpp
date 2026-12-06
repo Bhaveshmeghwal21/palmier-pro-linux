@@ -21,12 +21,14 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
     // participate. Project loads, file operations and hosted jobs have separate
     // lifecycles and cannot be rolled back by the timeline.
     const char* const batchable[] = {
-        kAddTrack, kRemoveTrack, kSetTrackMuted, kAddMarker, kRemoveMarker,
-        kAddClip, kDeleteClip, kMoveClip, kSetClipProperties, kApplyLayout, kSetKeyframes,
-        kTrimClip, kSplitClip, kReorderClips, kRippleDelete, kRippleTrim, kCloseGap,
-        kAddEffect, kRemoveEffect, kReorderEffects, kSetEffectParameter, kEditCurvePoint,
-        kAddTransition, kAddTextClip, kSetTextContent, kSetTextStyle, kAddCaptionCue,
-        kSetCaptionText, kRetimeCaptionCue, kRemoveCaptionCue,
+        kAddTrack,           kRemoveTrack,      kSetTrackMuted, kAddMarker,
+        kRemoveMarker,       kAddClip,          kDeleteClip,    kMoveClip,
+        kSetClipProperties,  kApplyLayout,      kSetKeyframes,  kTrimClip,
+        kSplitClip,          kReorderClips,     kRippleDelete,  kRippleTrim,
+        kCloseGap,           kAddEffect,        kRemoveEffect,  kReorderEffects,
+        kSetEffectParameter, kEditCurvePoint,   kAddTransition, kAddTextClip,
+        kSetTextContent,     kSetTextStyle,     kAddCaptionCue, kSetCaptionText,
+        kRetimeCaptionCue,   kRemoveCaptionCue,
     };
     ToolRegistry editTools;
     for (const char* editName : batchable) {
@@ -69,9 +71,9 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
         }
         const auto revision = static_cast<std::uint64_t>(input.intOr("expectedRevision"));
         if (revision != session->revision()) {
-            return err<Json>(failedPrecondition(
-                "project revision is " + std::to_string(session->revision()) +
-                "; read timeline.read again before applying edits"));
+            return err<Json>(
+                failedPrecondition("project revision is " + std::to_string(session->revision()) +
+                                   "; read timeline.read again before applying edits"));
         }
 
         Json results = Json::array();
@@ -80,8 +82,8 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
             for (const Json& edit : input.find("edits")->asArray()) {
                 const std::string prefix = "edit " + std::to_string(++index) + ": ";
                 const Json* arguments = edit.find("arguments");
-                if (!edit.isObject() || edit.asObject().size() != 2 ||
-                    arguments == nullptr || !arguments->isObject()) {
+                if (!edit.isObject() || edit.asObject().size() != 2 || arguments == nullptr ||
+                    !arguments->isObject()) {
                     return invalidArgument(prefix + "expected a name and arguments object");
                 }
                 const std::string editName = edit.stringOr("name");

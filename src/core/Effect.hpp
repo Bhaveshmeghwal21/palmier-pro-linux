@@ -80,6 +80,8 @@ enum class EffectType {
     /// correction, so "no qualifier set" must mean "not yet narrowed", never "selects
     /// nothing". A test pins the two against each other byte for byte.
     SecondaryGrade,
+    /// A chroma matte that attenuates alpha around a selected RGB color.
+    ChromaKey,
     Custom,
 };
 
@@ -173,11 +175,36 @@ struct ColorGradeValues {
 /// thing that falls behind the enum. An effect type that renders but cannot be created through
 /// a tool is invisible to the agent surface and to every scripted workflow, with nothing
 /// failing to say so; this spec added three effect types, and the risk was identical each time.
-inline constexpr std::array<EffectType, 11> kAllEffectTypes{
+inline constexpr std::array<EffectType, 12> kAllEffectTypes{
     EffectType::Brightness,     EffectType::Contrast,   EffectType::Blur,
     EffectType::CropTransform,  EffectType::ColorGrade, EffectType::InvertColors,
     EffectType::ToneCurve,      EffectType::Lut,        EffectType::Denoise,
-    EffectType::SecondaryGrade, EffectType::Custom};
+    EffectType::SecondaryGrade, EffectType::ChromaKey,  EffectType::Custom};
+
+/// Chroma key parameters in normalized units. Tolerance is the fully transparent
+/// radius and softness is the width of the transition back to the original alpha.
+struct ChromaKeyValues {
+    double keyR = 0.0;
+    double keyG = 1.0;
+    double keyB = 0.0;
+    double tolerance = 0.1;
+    double softness = 0.1;
+    double spill = 0.0;
+};
+
+[[nodiscard]] inline ChromaKeyValues chromaKeyValues(const Effect& effect) noexcept {
+    const auto read = [&effect](const char* name, double fallback) {
+        const auto parameter = effect.parameters.find(name);
+        if (parameter == effect.parameters.end() || !std::isfinite(parameter->second)) {
+            return fallback;
+        }
+        return std::clamp(parameter->second, 0.0, 1.0);
+    };
+    const ChromaKeyValues defaults;
+    return {read("keyR", defaults.keyR),         read("keyG", defaults.keyG),
+            read("keyB", defaults.keyB),         read("tolerance", defaults.tolerance),
+            read("softness", defaults.softness), read("spill", defaults.spill)};
+}
 
 inline constexpr std::array<const char*, 10> kColorGradeParameterNames{
     "liftR",  "liftG", "liftB", "gammaR", "gammaG",

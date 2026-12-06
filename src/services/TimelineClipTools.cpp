@@ -20,7 +20,8 @@ Tool makeReadTool(ProjectSession* session) {
     Tool t;
     t.name = kReadTimeline;
     t.description = "Read the current project timeline (tracks, clips, effects, transitions).";
-    t.schema.arg(intArg("rangeStartNs", false, "First included timeline instant in nanoseconds.", 0))
+    t.schema
+        .arg(intArg("rangeStartNs", false, "First included timeline instant in nanoseconds.", 0))
         .arg(intArg("rangeEndNs", false, "First excluded timeline instant in nanoseconds.", 1));
     t.handler = [session, schema = t.schema](const Json& input) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kReadTimeline));

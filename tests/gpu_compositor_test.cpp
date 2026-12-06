@@ -313,6 +313,58 @@ TEST(CompositorRender, AppliesPerClipBrightnessEffect) {
     EXPECT_NEAR(out.b, 151, 1);
 }
 
+TEST(ChromaKey, RemovesMatchingChromaAcrossBrightnessValues) {
+    std::vector<std::uint8_t> pixels{0, 192, 0, 255, 32, 224, 32, 128, 255, 0, 0, 80};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"keyG", 192.0 / 255.0}, {"tolerance", 0.0}, {"softness", 0.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 3, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 192, 0, 0, 32, 224, 32, 0, 255, 0, 0, 80}));
+}
+
+TEST(ChromaKey, SoftnessMultipliesExistingAlphaByMatteCoverage) {
+    std::vector<std::uint8_t> pixels{0, 255, 0, 255, 0, 191, 0, 120, 0, 127, 0, 40};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"tolerance", 0.0}, {"softness", 64.0 / 255.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 3, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 255, 0, 0, 0, 191, 0, 60, 0, 127, 0, 40}));
+}
+
+TEST(ChromaKey, DespillTonesDownTheKeyChannelOnSoftEdges) {
+    std::vector<std::uint8_t> pixels{0, 191, 0, 120, 255, 0, 0, 255};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"tolerance", 0.0}, {"softness", 64.0 / 255.0}, {"spill", 1.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 2, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 96, 0, 60, 255, 0, 0, 255}));
+}
+
+TEST(CompositorRender, ChromaKeyRevealsLowerLayersWithoutAffectingTheForeground) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const Effect key{Uuid::generateV4(), EffectType::ChromaKey};
+    const Clip foreground = makeClip(1.0, {key});
+    const Project project =
+        makeProject({makeVideoTrack({makeClip()}), makeVideoTrack({foreground})});
+    compositor.setFrameProvider([top = foreground.id](const Clip& clip, Duration) -> SourceFrame {
+        if (clip.id == top) return SourceFrame{2, 1, {0, 255, 0, 255, 255, 0, 0, 255}};
+        return SourceFrame::solid(2, 1, RgbaColor{0, 0, 255, 255});
+    });
+
+    const auto frame = compositor.renderAt(project, kAt, RenderTarget{2, 1});
+    ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+    const auto* pixels = static_cast<const std::uint8_t*>(frame.value().hostData());
+    const std::vector<std::uint8_t> expected{0, 0, 255, 255, 255, 0, 0, 255};
+    EXPECT_EQ((std::vector<std::uint8_t>{pixels, pixels + expected.size()}), expected);
+}
+
 TEST(CompositorRender, InjectedSoftwareEffectFnOverridesDefault) {
     auto ctx = GpuContext::softwareFallback();
     Compositor comp(ctx);

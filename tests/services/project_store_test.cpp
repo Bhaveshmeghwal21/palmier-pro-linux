@@ -414,6 +414,21 @@ TEST(ProjectStore, AResourcePathRoundTripsExactlyIncludingAwkwardCharacters) {
     EXPECT_EQ(loaded.value().tracks[0].clips[0].effects[0].resourcePath, path);
 }
 
+TEST(ProjectStore, ChromaKeyParametersRoundTrip) {
+    Project project = makeSampleProject();
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"keyB", 0.9}, {"softness", 0.2}, {"spill", 0.5}}};
+    project.tracks[0].clips[0].effects.push_back(key);
+
+    const auto loaded = deserializeProject(serializeProject(project));
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    const Effect& restored = loaded.value().tracks[0].clips[0].effects.back();
+    EXPECT_EQ(restored.id, key.id);
+    EXPECT_EQ(restored.type, key.type);
+    EXPECT_EQ(restored.parameters, key.parameters);
+}
+
 TEST(ProjectStore, SchemaCompatibilityIsMinorForwardOnly) {
     // The rule the whole 1.1 migration rests on, stated directly: this build
     // (reader 1.1) reads 1.0 documents, and a 1.0-era build (reader 1.0) refuses a

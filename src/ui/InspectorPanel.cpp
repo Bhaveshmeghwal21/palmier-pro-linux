@@ -63,6 +63,8 @@ QString effectTypeName(EffectType type) {
             return QStringLiteral("Denoise");
         case EffectType::SecondaryGrade:
             return QStringLiteral("Secondary Grade");
+        case EffectType::ChromaKey:
+            return QStringLiteral("Chroma Key");
         case EffectType::Custom:
             return QStringLiteral("Custom");
     }

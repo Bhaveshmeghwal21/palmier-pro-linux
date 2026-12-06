@@ -214,7 +214,8 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
         mediaImportOptions.relinkDecodeCheck = detail::checkReplacementDecodes;
     }
     mediaImportService_ = std::make_unique<services::MediaImportService>(
-        *session_, config.mediaProbeBackend ? config.mediaProbeBackend : media::ffmpegProbeBackend(),
+        *session_,
+        config.mediaProbeBackend ? config.mediaProbeBackend : media::ffmpegProbeBackend(),
         std::move(mediaImportOptions));
 
     // --- Auth stack: secret store -> BYOK manager -> auth service ----------
@@ -387,7 +388,7 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
         return service->import(path);
     };
     hooks.relinkMedia = [service = mediaImportService_.get()](const Uuid& assetId,
-                                                             const std::filesystem::path& path) {
+                                                              const std::filesystem::path& path) {
         return service->relink(assetId, path);
     };
     toolRegistry_ = std::make_unique<services::ToolRegistry>(
