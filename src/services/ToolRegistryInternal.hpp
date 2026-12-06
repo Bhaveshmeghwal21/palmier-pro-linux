@@ -80,6 +80,8 @@ inline constexpr const char* kSetClipProperties = "timeline.set_clip_properties"
 inline constexpr const char* kApplyLayout = "timeline.apply_layout";
 inline constexpr const char* kSetKeyframes = "timeline.set_keyframes";
 inline constexpr const char* kTrimClip = "timeline.trim_clip";
+inline constexpr const char* kSlipClip = "timeline.slip_clip";
+inline constexpr const char* kRollEdit = "timeline.roll_edit";
 inline constexpr const char* kSplitClip = "timeline.split_clip";
 inline constexpr const char* kReorderClips = "timeline.reorder_clips";
 // Ripple editing and gap management (usable-editor Phase 3 task 8; Requirement 5).
@@ -100,6 +102,7 @@ inline constexpr const char* kSetTextContent = "timeline.set_text_content";
 inline constexpr const char* kSetTextStyle = "timeline.set_text_style";
 // Captions and transcription (usable-editor Phase 4 task 13; Requirement 10).
 inline constexpr const char* kAddCaptionCue = "timeline.add_caption_cue";
+inline constexpr const char* kImportCaptions = "timeline.import_captions";
 inline constexpr const char* kSetCaptionText = "timeline.set_caption_text";
 inline constexpr const char* kRetimeCaptionCue = "timeline.retime_caption_cue";
 inline constexpr const char* kRemoveCaptionCue = "timeline.remove_caption_cue";
@@ -109,6 +112,7 @@ inline constexpr const char* kListModels = "generation.list_models";
 inline constexpr const char* kExport = "timeline.export";
 // Still-frame capture (usable-editor tasks.md task 14; no dedicated Requirement).
 inline constexpr const char* kCaptureFrame = "timeline.capture_frame";
+inline constexpr const char* kCaptureContactSheet = "timeline.capture_contact_sheet";
 // Session, media-library and track tools (tasks 4.3-4.5; Requirement 3.1).
 inline constexpr const char* kProjectCreate = "project.create";
 inline constexpr const char* kProjectOpen = "project.open";
@@ -267,6 +271,8 @@ Tool makeSetClipPropertiesTool(ProjectSession* session);
 Tool makeApplyLayoutTool(ProjectSession* session);
 Tool makeSetKeyframesTool(ProjectSession* session);
 Tool makeTrimClipTool(ProjectSession* session);
+Tool makeSlipClipTool(ProjectSession* session);
+Tool makeRollEditTool(ProjectSession* session);
 Tool makeRippleDeleteTool(ProjectSession* session);
 Tool makeRippleTrimTool(ProjectSession* session);
 Tool makeCloseGapTool(ProjectSession* session);
@@ -283,6 +289,7 @@ Tool makeAddTextClipTool(ProjectSession* session);
 Tool makeSetTextContentTool(ProjectSession* session);
 Tool makeSetTextStyleTool(ProjectSession* session);
 Tool makeAddCaptionCueTool(ProjectSession* session);
+Tool makeImportCaptionsTool(ProjectSession* session);
 Tool makeSetCaptionTextTool(ProjectSession* session);
 Tool makeRetimeCaptionCueTool(ProjectSession* session);
 Tool makeRemoveCaptionCueTool(ProjectSession* session);
@@ -290,6 +297,7 @@ Tool makeGenerateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeListModelsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeTranscribeToCaptionsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook);
+Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook);
 Tool makeExportTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectCreateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectOpenTool(ProjectSession* session, Tool::Handler hook);

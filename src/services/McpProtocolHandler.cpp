@@ -46,11 +46,11 @@ Json toolResult(std::string text, bool isError, Json image = {}) {
 }
 
 /// Move the preview bytes out before serializing the metadata as text and JSON.
-Json takeFramePreviewImage(Json& payload) {
+Json takeTimelinePreviewImage(Json& payload) {
     if (!payload.isObject()) return {};
     auto& members = payload.asObject();
     const auto png = std::find_if(members.begin(), members.end(), [](const Json::Member& member) {
-        return member.first == kCaptureFramePreviewPngField;
+        return member.first == kTimelinePreviewPngField;
     });
     if (png == members.end() || !png->second.isString() || png->second.asString().empty())
         return {};
@@ -352,12 +352,12 @@ McpReply McpProtocolHandler::handleToolsCall(const McpRequestContext& context, c
     if (outcome.isOk()) {
         Json payload = std::move(outcome).value();
         Json image;
-        if (toolName == "timeline.capture_frame" && arguments.stringOr("mode") == "image") {
-            image = takeFramePreviewImage(payload);
+        if (toolName == "timeline.capture_contact_sheet" ||
+            (toolName == "timeline.capture_frame" && arguments.stringOr("mode") == "image")) {
+            image = takeTimelinePreviewImage(payload);
             if (image.isNull()) {
                 return successReply(
-                    id, toolResult("timeline.capture_frame did not return a PNG preview",
-                                   /*isError=*/true));
+                    id, toolResult(toolName + " did not return a PNG preview", /*isError=*/true));
             }
         }
         Json result = toolResult(payload.dump(), /*isError=*/false, std::move(image));

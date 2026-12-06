@@ -65,6 +65,8 @@ QString effectTypeName(EffectType type) {
             return QStringLiteral("Secondary Grade");
         case EffectType::ChromaKey:
             return QStringLiteral("Chroma Key");
+        case EffectType::CornerPin:
+            return QStringLiteral("Corner Pin");
         case EffectType::Custom:
             return QStringLiteral("Custom");
     }

@@ -86,6 +86,7 @@ set(PALMIER_TOOL_SURFACE_SOURCES
     "${PROJECT_SOURCE_DIR}/src/services/TimelineClipTools.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/TimelineEffectTools.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/TimelineTextTools.cpp"
+    "${PROJECT_SOURCE_DIR}/src/services/TimelineSubtitleTools.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/ProjectTools.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/MediaTools.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/TrackTools.cpp"

@@ -418,6 +418,30 @@ TEST(ApplicationComposition, TheEndpointServesTheDocumentedMcpHandshake) {
     EXPECT_EQ(captured.body.rfind(kBlackPixelPng), imagePosition);
     EXPECT_EQ(composition.projectSession().revision(), revision);
 
+    const auto sheet = composition.mcpServer().dispatchWithContext(
+        post(R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":)"
+             R"({"name":"timeline.capture_contact_sheet","arguments":{"positionsNs":[82,51]}}})"),
+        context);
+    ASSERT_EQ(sheet.status, 200);
+    const auto parsedSheet = Json::parse(sheet.body);
+    ASSERT_TRUE(parsedSheet.isOk()) << sheet.body;
+    const Json* sheetResult = parsedSheet.value().find("result");
+    ASSERT_NE(sheetResult, nullptr) << sheet.body;
+    EXPECT_FALSE(sheetResult->boolOr("isError", true));
+    const Json* sheetContent = sheetResult->find("content");
+    ASSERT_NE(sheetContent, nullptr);
+    ASSERT_EQ(sheetContent->asArray().size(), 2u);
+    EXPECT_EQ(sheetContent->asArray()[1].stringOr("type"), "image");
+    EXPECT_EQ(sheetContent->asArray()[1].stringOr("data"), kBlackPixelPng);
+    const Json* sheetMetadata = sheetResult->find("structuredContent");
+    ASSERT_NE(sheetMetadata, nullptr);
+    EXPECT_EQ(sheetMetadata->intOr("revision"), static_cast<std::int64_t>(revision));
+    const Json* tiles = sheetMetadata->find("tiles");
+    ASSERT_NE(tiles, nullptr);
+    ASSERT_EQ(tiles->asArray().size(), 2u);
+    EXPECT_EQ(tiles->asArray()[0].intOr("positionNs"), 82);
+    EXPECT_EQ(tiles->asArray()[1].intOr("positionNs"), 51);
+
     composition.stop();
 }
 

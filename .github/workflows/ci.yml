@@ -1088,7 +1088,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ubuntu: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && '["ubuntu-22.04", "ubuntu-24.04"]' || '["ubuntu-22.04"]') }}
+        ubuntu: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') && '["ubuntu-22.04", "ubuntu-24.04"]' || '["ubuntu-22.04"]') }}
     runs-on: ${{ matrix.ubuntu }}
 
     steps:
@@ -1138,11 +1138,16 @@ jobs:
         run: |
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=ON
           cmake --build build-pkg --target palmier_media_tests palmier_media_audio_tests \
+            palmier_media_audio_engine_tests palmier_media_playback_tests palmier_gpu_tests \
             palmier_core_edit_commands_tests palmier_services_tool_registry_schema_tests \
             palmier_services_project_store_tests palmier_services_session_tools_tests \
-            palmier_services_mcp_protocol_tests
+            palmier_services_mcp_protocol_tests palmier_services_still_frame_capture_tests
+          editing='AgentEditBatch|AgentTimelineRead|ToolRegistrySchema|SlipClipCommand|RollEditCommand'
+          effects='EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ChromaKey|CornerPin|EffectMix|CompositorRender|ProjectStore.*'
+          media='AudioOnlyAssetTest|AudioGraph|AudioEngine|DecoderClipFrameProvider|MediaToolsTest|MediaRelinkToolsTest'
+          tools='McpProtocolToolsCall|SubtitleImportTools|CaptureContactSheet'
           ctest --test-dir build-pkg --output-on-failure --no-tests=error \
-            -R '^(AudioOnlyAssetTest|AudioGraph|AgentEditBatch|AgentTimelineRead|ToolRegistrySchema|EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ProjectStore.*|MediaToolsTest|MediaRelinkToolsTest|McpProtocolToolsCall)\.'
+            -R "^(${editing}|${effects}|${media}|${tools})\."
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=OFF
 
       # `dpkg-shlibdeps` (CPACK_DEBIAN_PACKAGE_SHLIBDEPS) needs it on PATH; it
@@ -1302,7 +1307,7 @@ jobs:
           echo "The package installed in a clean Ubuntu runtime and painted $(cat smoke/colours) distinct colours under Xvfb." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the package, its log, and the launch screenshot
-        if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || failure())
+        if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || failure())
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.ubuntu == 'ubuntu-24.04' && 'palmier-pro-deb-package' || 'palmier-pro-deb-package-ubuntu-22.04' }}
@@ -1311,6 +1316,7 @@ jobs:
             cpack.log
             smoke/palmier-pro-installed-launch.png
             smoke/palmier-sample-frame.png
+            smoke/palmier-sample-contact-sheet.png
             smoke/app.log
             smoke/xvfb.log
           if-no-files-found: warn

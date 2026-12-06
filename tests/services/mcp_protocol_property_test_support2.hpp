@@ -26,7 +26,8 @@ namespace testsupport_mcpprotocolpropertytest {
             const std::size_t count =
                 std::max<std::size_t>(spec.minLength.value_or(0), drawIndex(3));
             for (std::size_t i = 0; i < count; ++i) {
-                items.push_back(Json(Uuid::generateV4().toString()));
+                items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                    : Json(Uuid::generateV4().toString()));
             }
             return items;
         }
@@ -261,6 +262,27 @@ struct Invocation {
         if (*rc::gen::arbitrary<bool>()) {
             args.set("opacity", Json(static_cast<double>(drawIndex(101)) / 100.0));
         }
+        return Invocation{name, std::move(args)};
+    }
+
+    if (name == kSlipClip) {
+        const Clip& clip = project.tracks.front().clips.front();
+        const Duration delta = Duration::fromMilliseconds(kClipLengthMs / 4);
+        args.set("clipId", Json(clip.id.toString()));
+        args.set("deltaNs", Json(delta.nanoseconds()));
+        args.set("sourceDurationNs", Json((clip.sourceOut + delta).nanoseconds()));
+        return Invocation{name, std::move(args)};
+    }
+    if (name == kRollEdit) {
+        const auto cut = std::ranges::find(project.tracks, std::string{"Seed cut"}, &Track::name);
+        RC_ASSERT(cut != project.tracks.end());
+        const Clip& left = cut->clips.front();
+        const Clip& right = cut->clips.back();
+        const Duration delta = Duration::fromMilliseconds(kClipLengthMs / 4);
+        args.set("leftClipId", Json(left.id.toString()));
+        args.set("rightClipId", Json(right.id.toString()));
+        args.set("boundaryNs", Json((right.timelineStart + delta).nanoseconds()));
+        args.set("leftSourceDurationNs", Json((left.sourceOut + delta).nanoseconds()));
         return Invocation{name, std::move(args)};
     }
 
@@ -526,6 +548,13 @@ struct Invocation {
         }
     }
     RC_ASSERT(captionTrack != nullptr);
+
+    if (name == "timeline.import_captions") {
+        args.set("trackId", captionTrack->id.toString());
+        args.set("format", "srt");
+        args.set("content", "1\n100:00:00,000 --> 100:00:01,000\nEnd");
+        return Invocation{name, std::move(args)};
+    }
 
     if (name == kAddCaptionCue) {
         args.set("trackId", Json(captionTrack->id.toString()));

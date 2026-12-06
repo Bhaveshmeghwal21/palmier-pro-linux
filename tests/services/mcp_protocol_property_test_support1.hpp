@@ -158,6 +158,8 @@ constexpr std::string_view kSetClipProperties = "timeline.set_clip_properties";
 constexpr std::string_view kApplyLayout = "timeline.apply_layout";
 constexpr std::string_view kSetKeyframes = "timeline.set_keyframes";
 constexpr std::string_view kTrimClip = "timeline.trim_clip";
+constexpr std::string_view kSlipClip = "timeline.slip_clip";
+constexpr std::string_view kRollEdit = "timeline.roll_edit";
 constexpr std::string_view kSplitClip = "timeline.split_clip";
 constexpr std::string_view kReorderClips = "timeline.reorder_clips";
 constexpr std::string_view kRippleDelete = "timeline.ripple_delete";
@@ -181,6 +183,7 @@ constexpr std::string_view kRetimeCaptionCue = "timeline.retime_caption_cue";
 constexpr std::string_view kRemoveCaptionCue = "timeline.remove_caption_cue";
 constexpr std::string_view kTranscribeToCaptions = "timeline.transcribe_to_captions";
 constexpr std::string_view kCaptureFrame = "timeline.capture_frame";
+constexpr std::string_view kCaptureContactSheet = "timeline.capture_contact_sheet";
 constexpr std::string_view kGenerate = "generation.generate";
 constexpr std::string_view kListModels = "generation.list_models";
 constexpr std::string_view kExport = "timeline.export";
@@ -204,7 +207,8 @@ constexpr std::string_view kExport = "timeline.export";
 /// "not configured in this build" reason the other four already have.
 [[nodiscard]] inline bool isHookBacked(std::string_view tool) {
     return tool == kGenerate || tool == kListModels || tool == kExport || tool == kMediaImport ||
-           tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame;
+           tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame ||
+           tool == kCaptureContactSheet;
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +329,19 @@ constexpr std::int64_t kClipGapMs = 500;      ///< so an added clip has somewher
         }
         project.tracks.push_back(std::move(track));
     }
+
+    Track cutTrack;
+    cutTrack.id = Uuid::generateV4();
+    cutTrack.name = "Seed cut";
+    for (int side = 0; side < 2; ++side) {
+        Clip clip;
+        clip.id = Uuid::generateV4();
+        clip.assetRef = project.assets.front();
+        clip.timelineStart = Duration::fromMilliseconds(side * kClipLengthMs);
+        clip.sourceOut = Duration::fromMilliseconds(kClipLengthMs);
+        cutTrack.clips.push_back(std::move(clip));
+    }
+    project.tracks.push_back(std::move(cutTrack));
 
     // A guaranteed text track with a guaranteed text clip (usable-editor task 12;
     // Requirement 9), mirroring track 0's guaranteed effect above: tools that

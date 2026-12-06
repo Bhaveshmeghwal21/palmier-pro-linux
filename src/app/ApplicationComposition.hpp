@@ -269,7 +269,7 @@ struct AppConfig {
     /// there too).
     services::ImageEncoder imageEncoder;
 
-    /// The in-memory PNG encoder for `timeline.capture_frame` in image mode.
+    /// The in-memory PNG encoder for timeline frame previews and contact sheets.
     services::FramePreviewEncoder framePreviewEncoder;
 
     /// The probe backend the one Media_Import_Service validates imports through

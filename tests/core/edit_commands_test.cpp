@@ -264,6 +264,112 @@ TEST(MoveClipCommand, RevertRestoresPriorOrderAndPositions) {
     EXPECT_EQ(project.tracks[0].clips[1].id, b);
 }
 
+TEST(SlipClipCommand, ChangesSourceWindowWithExactUndoAndRedo) {
+    Uuid trackId;
+    Project project = makeProjectWithOneTrack(trackId);
+    const ClipId id = Uuid::generateV4();
+    Clip original = makeClip(id, ms(100), ms(200), ms(1800));
+    original.speed = 2.0;
+    project.tracks.front().clips = {original};
+    TimelineEngine engine(std::move(project));
+
+    ASSERT_TRUE(engine.apply(std::make_unique<SlipClipCommand>(id, ms(150), ms(2500))).changed());
+    auto clip = engine.clip(id);
+    ASSERT_TRUE(clip.has_value());
+    EXPECT_EQ(clip->sourceIn, ms(350));
+    EXPECT_EQ(clip->sourceOut, ms(1950));
+    EXPECT_EQ(clip->timelineStart, ms(100));
+    EXPECT_EQ(clip->timelineEnd(), ms(900));
+
+    ASSERT_TRUE(engine.undo().changed());
+    EXPECT_EQ(engine.clip(id)->sourceIn, ms(200));
+    EXPECT_EQ(engine.clip(id)->sourceOut, ms(1800));
+    ASSERT_TRUE(engine.redo().changed());
+    EXPECT_EQ(engine.clip(id)->sourceIn, ms(350));
+    EXPECT_EQ(engine.clip(id)->sourceOut, ms(1950));
+}
+
+TEST(SlipClipCommand, RefusesASourceWindowBeyondEitherHandle) {
+    Uuid trackId;
+    Project project = makeProjectWithOneTrack(trackId);
+    const ClipId id = Uuid::generateV4();
+    project.tracks.front().clips = {makeClip(id, ms(0), ms(100), ms(600))};
+    TimelineEngine engine(std::move(project));
+
+    EXPECT_TRUE(engine.apply(std::make_unique<SlipClipCommand>(id, ms(-101), ms(1000))).isError());
+    EXPECT_TRUE(engine.apply(std::make_unique<SlipClipCommand>(id, ms(401), ms(1000))).isError());
+    EXPECT_EQ(engine.clip(id)->sourceIn, ms(100));
+    EXPECT_EQ(engine.clip(id)->sourceOut, ms(600));
+    EXPECT_FALSE(engine.canUndo());
+}
+
+TEST(RollEditCommand, MovesOnlyTheSharedCutAtEachClipsSpeed) {
+    Uuid trackId;
+    Project project = makeProjectWithOneTrack(trackId);
+    const ClipId leftId = Uuid::generateV4();
+    const ClipId rightId = Uuid::generateV4();
+    Clip left = makeClip(leftId, ms(100), ms(200), ms(2200));
+    Clip right = makeClip(rightId, ms(1100), ms(500), ms(1000));
+    left.speed = 2.0;
+    right.speed = 0.5;
+    project.tracks.front().clips = {left, right};
+    TimelineEngine engine(std::move(project));
+
+    const auto expectCut = [&](Duration cut, Duration leftOut, Duration rightIn) {
+        EXPECT_EQ(engine.clip(leftId)->timelineStart, ms(100));
+        EXPECT_EQ(engine.clip(leftId)->timelineEnd(), cut);
+        EXPECT_EQ(engine.clip(leftId)->sourceIn, ms(200));
+        EXPECT_EQ(engine.clip(leftId)->sourceOut, leftOut);
+        EXPECT_EQ(engine.clip(rightId)->timelineStart, cut);
+        EXPECT_EQ(engine.clip(rightId)->timelineEnd(), ms(2100));
+        EXPECT_EQ(engine.clip(rightId)->sourceIn, rightIn);
+        EXPECT_EQ(engine.clip(rightId)->sourceOut, ms(1000));
+    };
+    ASSERT_TRUE(engine.apply(std::make_unique<RollEditCommand>(leftId, rightId, ms(1300), ms(3000)))
+                    .changed());
+    expectCut(ms(1300), ms(2600), ms(600));
+    ASSERT_TRUE(engine.undo().changed());
+    expectCut(ms(1100), ms(2200), ms(500));
+    ASSERT_TRUE(engine.redo().changed());
+    expectCut(ms(1300), ms(2600), ms(600));
+}
+
+TEST(RollEditCommand, RefusesToMoveACutBeyondEitherHandle) {
+    Uuid trackId;
+    Project project = makeProjectWithOneTrack(trackId);
+    const ClipId left = Uuid::generateV4();
+    const ClipId right = Uuid::generateV4();
+    project.tracks.front().clips = {makeClip(left, ms(0), ms(100), ms(600)),
+                                    makeClip(right, ms(500), ms(100), ms(600))};
+    TimelineEngine engine(std::move(project));
+
+    EXPECT_TRUE(
+        engine.apply(std::make_unique<RollEditCommand>(left, right, ms(399), ms(700))).isError());
+    EXPECT_TRUE(
+        engine.apply(std::make_unique<RollEditCommand>(left, right, ms(601), ms(700))).isError());
+    EXPECT_EQ(engine.clip(left)->timelineEnd(), ms(500));
+    EXPECT_EQ(engine.clip(right)->timelineStart, ms(500));
+    EXPECT_FALSE(engine.canUndo());
+}
+
+TEST(RollEditCommand, RejectsACutThatWouldRoundAwayFromTheRequestedPosition) {
+    Uuid trackId;
+    Project project = makeProjectWithOneTrack(trackId);
+    const ClipId left = Uuid::generateV4();
+    const ClipId right = Uuid::generateV4();
+    Clip slower = makeClip(right, ms(500), ms(100), ms(350));
+    slower.speed = 0.5;
+    project.tracks.front().clips = {makeClip(left, ms(0), ms(100), ms(600)), slower};
+    TimelineEngine engine(std::move(project));
+
+    const auto boundary = ms(500) + Duration::fromNanoseconds(1);
+    EXPECT_TRUE(
+        engine.apply(std::make_unique<RollEditCommand>(left, right, boundary, ms(700))).isError());
+    EXPECT_EQ(engine.clip(left)->timelineEnd(), ms(500));
+    EXPECT_EQ(engine.clip(right)->timelineEnd(), ms(1000));
+    EXPECT_FALSE(engine.canUndo());
+}
+
 // --- TrimClipCommand -------------------------------------------------------
 
 TEST(TrimClipCommand, TrimEndSetsOutPoint) {

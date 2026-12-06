@@ -9,10 +9,9 @@
 // services/ToolRegistry.hpp. Every definition below was moved rather than
 // rewritten, so the surface this file contributes is byte-identical to before.
 //
-// One include, because ToolRegistryInternal.hpp states the surface's shared
-// dependency set once for all of these files.
-
 #include "services/ToolRegistryInternal.hpp"
+
+#include "services/StillFrameCapture.hpp"
 
 namespace palmier::services::detail {
 
@@ -173,6 +172,25 @@ Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook) {
     t.handler = guardedHookHandler(
         session, kCaptureFrame, std::move(hook),
         "timeline.capture_frame is not available: no image encoder is configured");
+    return t;
+}
+
+Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook) {
+    Tool t;
+    t.name = kCaptureContactSheet;
+    t.description = "Inspect 2 to 6 timeline positions in one composited PNG contact sheet. "
+                    "Each tile is mapped to its timestamp and pixel bounds.";
+    t.schema.arg(
+        ArgSpec{.name = "positionsNs",
+                .kind = JsonKind::Array,
+                .required = true,
+                .description = "Non-negative timeline positions in nanoseconds, in tile order.",
+                .minLength = kContactSheetMinFrames,
+                .maxLength = kContactSheetMaxFrames,
+                .minIntegerItem = 0});
+    t.handler = guardedHookHandler(
+        session, kCaptureContactSheet, std::move(hook),
+        "timeline.capture_contact_sheet is not available: no frame preview encoder is configured");
     return t;
 }
 

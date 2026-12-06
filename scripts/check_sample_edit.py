@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Verify the README's sample edit against the installed editor in package CI."""
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -65,12 +66,20 @@ def check_sample_edit(path: Path) -> None:
         sourceInNs=2 * second,
         sourceOutNs=6 * second,
     )
-    tool(
-        "timeline.set_clip_properties",
-        clipId=clip["clipId"],
-        fadeInNs=second // 2,
-        fadeOutNs=second // 2,
+    revision = tool("timeline.read")["revision"]
+    batch = tool(
+        "edit.apply_batch",
+        expectedRevision=revision,
+        edits=[
+            {
+                "name": "timeline.set_clip_properties",
+                "arguments": {"clipId": clip["clipId"], fade: second // 2},
+            }
+            for fade in ("fadeInNs", "fadeOutNs")
+        ],
     )
+    if batch["revision"] != revision + 1:
+        raise RuntimeError("Both fades must commit together at one new project revision")
     timeline = tool("timeline.read")
     clips = [item for track in timeline["tracks"] for item in track["clips"]]
     if (
@@ -87,7 +96,23 @@ def check_sample_edit(path: Path) -> None:
         outputPath=str(sample_path.with_name("palmier-sample-frame.png")),
         positionNs=second,
     )
-    print("Sample edit passed: imported, trimmed, applied both fades, and rendered a frame.")
+    positions = [second, 2 * second]
+    sheet, _ = post(
+        "tools/call",
+        {"name": "timeline.capture_contact_sheet", "arguments": {"positionsNs": positions}},
+        session,
+    )
+    if sheet["isError"]:
+        raise RuntimeError(f"Contact sheet failed: {sheet['content']}")
+    images = [entry for entry in sheet["content"] if entry["type"] == "image"]
+    tiles = sheet["structuredContent"]["tiles"]
+    if len(images) != 1 or [tile["positionNs"] for tile in tiles] != positions:
+        raise RuntimeError("Expected one contact-sheet image with both requested timestamps")
+    png = base64.b64decode(images[0]["data"], validate=True)
+    if images[0]["mimeType"] != "image/png" or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("MCP contact sheet did not contain a PNG")
+    sample_path.with_name("palmier-sample-contact-sheet.png").write_bytes(png)
+    print("Sample edit passed: trimmed, batched both fades, and captured two previews.")
 
 
 if __name__ == "__main__":

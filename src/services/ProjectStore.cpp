@@ -11,9 +11,30 @@
 
 #include "services/ProjectStoreInternal.hpp"
 
+#include <algorithm>
+
 namespace palmier::services {
 
 using namespace palmier::services::detail;  // NOLINT(google-build-using-namespace)
+
+namespace {
+
+SchemaVersion versionForSave(const Project& project) {
+    constexpr SchemaVersion kBlendModeVersion{1, 10};
+    if (project.version.major == kBlendModeVersion.major && project.version < kBlendModeVersion &&
+        std::ranges::any_of(
+            project.tracks,
+            [](const Track& track) {
+                return std::ranges::any_of(track.clips, [](const Clip& clip) {
+                    return clip.blendMode != BlendMode::Normal;
+                });
+            })) {
+        return kBlendModeVersion;
+    }
+    return project.version;
+}
+
+}  // namespace
 
 std::string serializeProject(const Project& project) {
     JsonWriter w;
@@ -21,7 +42,7 @@ std::string serializeProject(const Project& project) {
     w.key("format");
     w.valueString(kFormatMagic);
     w.key("version");
-    w.valueString(project.version.toString());
+    w.valueString(versionForSave(project).toString());
     w.key("project");
     writeProject(w, project);
     w.endObject();

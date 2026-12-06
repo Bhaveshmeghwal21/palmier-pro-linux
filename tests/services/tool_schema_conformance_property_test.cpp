@@ -299,7 +299,10 @@ private:
             Json items = Json::array();
             const std::size_t count = *rc::gen::inRange<std::size_t>(
                 spec.minLength.value_or(0), std::min<std::size_t>(spec.maxLength.value_or(3), 3) + 1);
-            for (std::size_t i = 0; i < count; ++i) items.push_back(Json(drawUuidString(pool)));
+            for (std::size_t i = 0; i < count; ++i) {
+                items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                    : Json(drawUuidString(pool)));
+            }
             return items;
         }
         case JsonKind::String: {
@@ -646,6 +649,10 @@ enum class SharedRule { None, MissingRequired, WrongTypedRequired, OutOfEnumRequ
     }
 
     // Class 1 — a relation between two arguments.
+    if (tool.name == "timeline.import_captions" &&
+        error.message().starts_with("subtitle document")) {
+        return "class 1: subtitle content must follow the selected format's grammar";
+    }
     if (tool.name == "timeline.read" && args.contains("rangeEndNs") &&
         args.intOr("rangeStartNs") >= args.intOr("rangeEndNs")) {
         return "class 1: rangeEndNs must be greater than rangeStartNs";

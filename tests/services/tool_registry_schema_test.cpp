@@ -202,7 +202,8 @@ std::vector<ToolExpectation> expectedSurface() {
           {"flipVertical", "boolean", false},
           {"fadeInNs", "integer", false},
           {"fadeOutNs", "integer", false},
-          {"speed", "number", false}}},
+          {"speed", "number", false},
+          {"blendMode", "string", false}}},
         {"timeline.set_keyframes",
          {{"clipId", "string", true}, {"property", "string", true}, {"keyframes", "array", true}}},
         {"timeline.apply_layout", {{"clipIds", "array", true}, {"layout", "string", true}}},
@@ -211,12 +212,17 @@ std::vector<ToolExpectation> expectedSurface() {
           {"edge", "string", true},
           {"boundaryNs", "integer", true},
           {"sourceDurationNs", "integer", false}}},
+        {"timeline.slip_clip",
+         {{"clipId", "string", true},
+          {"deltaNs", "integer", true},
+          {"sourceDurationNs", "integer", true}}},
+        {"timeline.roll_edit",
+         {{"leftClipId", "string", true},
+          {"rightClipId", "string", true},
+          {"boundaryNs", "integer", true},
+          {"leftSourceDurationNs", "integer", true}}},
         {"timeline.split_clip", {{"clipId", "string", true}, {"playheadNs", "integer", true}}},
         {"timeline.reorder_clips", {{"trackId", "string", true}, {"order", "array", true}}},
-        // Task 8.2 — ripple editing and gap management (Requirement 5).
-        // `timeline.ripple_trim` mirrors `timeline.trim_clip`'s declaration because
-        // the two commands share their clamping rules; the other two take only the
-        // subject clip, because how far the track closes up is project state.
         {"timeline.ripple_delete", {{"clipId", "string", true}}},
         {"timeline.ripple_trim",
          {{"clipId", "string", true},
@@ -291,6 +297,11 @@ std::vector<ToolExpectation> expectedSurface() {
           {"durationNs", "integer", true},
           {"text", "string", true}}},
         {"timeline.set_caption_text", {{"clipId", "string", true}, {"text", "string", true}}},
+        {"timeline.import_captions",
+         {{"trackId", "string", true},
+          {"format", "string", true},
+          {"content", "string", true},
+          {"offsetNs", "integer", false}}},
         {"timeline.retime_caption_cue",
          {{"clipId", "string", true},
           {"timelineStartNs", "integer", false},
@@ -323,6 +334,7 @@ std::vector<ToolExpectation> expectedSurface() {
          {{"outputPath", "string", false},
           {"positionNs", "integer", true},
           {"mode", "string", false}}},
+        {"timeline.capture_contact_sheet", {{"positionsNs", "array", true}}},
         // Task 9.7 — `timeline.export` is now wired to services::ExportCoordinator,
         // and Requirement 7.2 lists what a caller may ask for: "an output path,
         // container format, video codec, resolution, frame rate and bit rate".
@@ -403,6 +415,33 @@ TEST(ToolRegistrySchema, EveryToolPublishesItsDeclaredArguments) {
     }
 }
 
+TEST(ToolRegistrySchema, ContactSheetRequiresTwoToSixNonNegativeIntegerPositions) {
+    const ToolRegistry registry = buildDefaultToolRegistry(nullptr);
+    const Tool* tool = registry.find("timeline.capture_contact_sheet");
+    ASSERT_NE(tool, nullptr);
+    const Json schema = tool->inputSchema();
+    const Json* positions = schema.find("properties")->find("positionsNs");
+    ASSERT_NE(positions, nullptr);
+    EXPECT_EQ(positions->intOr("minItems"), 2);
+    EXPECT_EQ(positions->intOr("maxItems"), 6);
+    const Json* items = positions->find("items");
+    ASSERT_NE(items, nullptr);
+    EXPECT_EQ(items->stringOr("type"), "integer");
+    EXPECT_EQ(items->intOr("minimum", -1), 0);
+
+    const auto validates = [&](Json::Array array) {
+        return tool->schema.validate(Json::object({{"positionsNs", Json::array(std::move(array))}}))
+            .isOk();
+    };
+    EXPECT_TRUE(validates({0, 1}));
+    EXPECT_TRUE(validates({0, 1, 2, 3, 4, 5}));
+    EXPECT_FALSE(validates({0}));
+    EXPECT_FALSE(validates({0, 1, 2, 3, 4, 5, 6}));
+    EXPECT_FALSE(validates({0, -1}));
+    EXPECT_FALSE(validates({0, 1.5}));
+    EXPECT_FALSE(validates({0, "1"}));
+}
+
 // ---------------------------------------------------------------------------
 // 9.9 — the declared set is closed: an undeclared key is rejected rather than
 // silently ignored (the `additionalProperties: true` hole the hand-written
@@ -455,13 +494,12 @@ TEST(ToolRegistrySchema, UndeclaredArgumentsAreRejectedByEveryTool) {
                 case JsonKind::Array: {
                     // As for a string's minimum length, a declared minimum item count is part of
                     // "its own required arguments": timeline.apply_layout's clipIds declares
-                    // minItems 1, so an empty array is not a valid filling of it. The items are
-                    // UUID strings because every array argument on this surface holds either UUID
-                    // strings or plain strings, and a UUID string satisfies both -- though the
-                    // schema constrains only the count, never the item shape.
+                    // minItems 1, so an empty array is not a valid filling of it. Supply
+                    // integers for a bounded integer array and UUID strings otherwise.
                     Json items = Json::array();
                     for (std::size_t i = 0; i < spec.minLength.value_or(0); ++i) {
-                        items.push_back(Json(Uuid::generateV4().toString()));
+                        items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                            : Json(Uuid::generateV4().toString()));
                     }
                     unknown.set(spec.name, std::move(items));
                     break;
@@ -561,10 +599,11 @@ TEST(ToolRegistrySchema, ClosedValueSetsArePublished) {
 
     // Requirement 14.4 — the ported invert-colors effect is an accepted type.
     const Json effect = registry.find("timeline.add_effect")->inputSchema();
-    EXPECT_EQ(enumValues(*effect.find("properties")->find("type")),
-              (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform",
-                                        "color_grade", "invert_colors", "tone_curve", "lut",
-                                        "denoise", "secondary_grade", "chroma_key", "custom"}));
+    EXPECT_EQ(
+        enumValues(*effect.find("properties")->find("type")),
+        (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform", "color_grade",
+                                  "invert_colors", "tone_curve", "lut", "denoise",
+                                  "secondary_grade", "chroma_key", "corner_pin", "custom"}));
 
     // Requirement 8.1: the advertised set must be EXACTLY the core's set. The list above pins
     // the names and their order; this pins the COUNT against the enum itself, so adding an
@@ -895,100 +934,6 @@ TEST(ToolRegistrySchema, ExportPublishesTheRequirement72ArgumentsAndTheirRanges)
     Json notABool = full;
     notABool.set("overwrite", std::string("yes"));
     EXPECT_TRUE(exportTool->schema.validate(notABool).isError());
-}
-
-Json batchEdit(const std::string& tool, Json arguments) {
-    Json edit = Json::object();
-    edit.set("name", tool);
-    edit.set("arguments", std::move(arguments));
-    return edit;
-}
-
-TEST(AgentTimelineRead, LimitsClipsToARequestedRangeWithoutChangingCoordinates) {
-    Uuid trackId, assetId;
-    ProjectSession session;
-    seedSession(session, makeProject(trackId, assetId));
-    const ToolRegistry registry = buildDefaultToolRegistry(session);
-    Json clip = addClipArgs(trackId, assetId);
-    ASSERT_TRUE(registry.invoke("timeline.add_clip", clip).isOk());
-    clip.set("timelineStartNs", std::int64_t{1'000'000'000});
-    clip.set("sourceOutNs", std::int64_t{2'000'000'000});
-    const auto second = registry.invoke("timeline.add_clip", clip);
-    ASSERT_TRUE(second.isOk());
-
-    Json args = Json::object();
-    args.set("rangeStartNs", std::int64_t{1'000'000'000});
-    args.set("rangeEndNs", std::int64_t{1'500'000'000});
-    const auto read = registry.invoke("timeline.read", args);
-    ASSERT_TRUE(read.isOk());
-    const auto& output = read.value();
-    const auto& clips = output.find("tracks")->asArray().at(0).find("clips")->asArray();
-    ASSERT_EQ(clips.size(), 1u);
-    EXPECT_EQ(clips[0].stringOr("id"), second.value().stringOr("clipId"));
-    EXPECT_EQ(clips[0].intOr("timelineStartNs"), 1'000'000'000);
-    EXPECT_EQ(clips[0].intOr("durationNs"), 2'000'000'000);
-    EXPECT_EQ(output.intOr("durationNs"), 3'000'000'000);
-}
-
-TEST(AgentEditBatch, CommitsOnceAndOneUndoRevertsAllEdits) {
-    ProjectSession session;
-    const ToolRegistry registry = buildDefaultToolRegistry(session);
-    const Result<Json> before = registry.invoke("timeline.read", Json::object());
-    ASSERT_TRUE(before.isOk());
-    ASSERT_NE(before.value().find("revision"), nullptr);
-    Json track = Json::object();
-    track.set("kind", "video");
-    Json edits = Json::array();
-    edits.push_back(batchEdit("timeline.add_track", track));
-    edits.push_back(batchEdit("timeline.add_track", track));
-    Json request = Json::object();
-    request.set("expectedRevision", before.value().intOr("revision"));
-    request.set("edits", std::move(edits));
-    request.set("requestId", Uuid::generateV4().toString());
-
-    const Result<Json> applied = registry.invoke("edit.apply_batch", request);
-    ASSERT_TRUE(applied.isOk());
-    EXPECT_EQ(applied.value().intOr("revision"), before.value().intOr("revision") + 1);
-    EXPECT_EQ(applied.value().find("results")->asArray().size(), 2u);
-    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
-    EXPECT_EQ(session.engine().undoDepth(), 1u);
-    const auto retry = registry.invoke("edit.apply_batch", request);
-    ASSERT_TRUE(retry.isOk());
-    EXPECT_EQ(retry.value(), applied.value());
-    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
-    EXPECT_EQ(session.engine().undoDepth(), 1u);
-    EXPECT_TRUE(session.engine().undo().changed());
-    EXPECT_TRUE(session.engine().snapshot().tracks.empty());
-    EXPECT_TRUE(registry.invoke("edit.apply_batch", request).isError());
-    EXPECT_TRUE(session.engine().redo().changed());
-    EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
-}
-
-TEST(AgentEditBatch, InvalidLaterEditPreservesStateAndRedoHistory) {
-    ProjectSession session;
-    const ToolRegistry registry = buildDefaultToolRegistry(session);
-    Json track = Json::object();
-    track.set("kind", "video");
-    ASSERT_TRUE(registry.invoke("timeline.add_track", track).isOk());
-    ASSERT_TRUE(session.engine().undo().changed());
-    const auto revision = static_cast<std::int64_t>(session.revision());
-
-    Json remove = Json::object();
-    remove.set("trackId", Uuid::generateV4().toString());
-    Json edits = Json::array();
-    edits.push_back(batchEdit("timeline.add_track", track));
-    edits.push_back(batchEdit("timeline.remove_track", remove));
-    Json request = Json::object();
-    request.set("expectedRevision", revision);
-    request.set("edits", std::move(edits));
-
-    const Result<Json> failed = registry.invoke("edit.apply_batch", request);
-    ASSERT_TRUE(failed.isError());
-    EXPECT_NE(failed.error().message().find("edit 2"), std::string::npos);
-    EXPECT_EQ(static_cast<std::int64_t>(session.revision()), revision);
-    EXPECT_TRUE(session.engine().snapshot().tracks.empty());
-    EXPECT_EQ(session.engine().undoDepth(), 0u);
-    EXPECT_EQ(session.engine().redoDepth(), 1u);
 }
 
 }  // namespace

@@ -224,6 +224,12 @@ Clip readClip(const JsonValue& v) {
 
     clip.gain = requireDouble(v, "gain");
     clip.opacity = requireDouble(v, "opacity");
+    if (v.find("blendMode") != nullptr) {
+        const std::string name = requireString(v, "blendMode");
+        const auto mode = parseBlendMode(name);
+        if (!mode) fail("clip names an unknown blend mode '" + name + "'");
+        clip.blendMode = *mode;
+    }
 
     // Schema 1.6, read tolerantly: a 1.0-1.5 document carries neither key and keeps the
     // defaults, which are exactly the behaviour those documents were written under.

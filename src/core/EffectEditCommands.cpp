@@ -121,6 +121,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
     priorFadeIn_ = clip.fadeIn;
     priorFadeOut_ = clip.fadeOut;
     priorSpeed_ = clip.speed;
+    priorBlendMode_ = clip.blendMode;
     captured_ = true;
 
     if (properties_.opacity.has_value()) clip.opacity = *properties_.opacity;
@@ -140,6 +141,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
     if (properties_.fadeIn.has_value()) clip.fadeIn = *properties_.fadeIn;
     if (properties_.fadeOut.has_value()) clip.fadeOut = *properties_.fadeOut;
     if (properties_.speed.has_value()) clip.speed = *properties_.speed;
+    if (properties_.blendMode.has_value()) clip.blendMode = *properties_.blendMode;
 
     // A slower speed makes the clip LONGER -- duration() is the source span divided by speed -- so
     // it can push the clip past the one after it. Refused rather than applied, for the same reason
@@ -155,6 +157,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
         clip.fadeIn = priorFadeIn_;
         clip.fadeOut = priorFadeOut_;
         clip.speed = priorSpeed_;
+        clip.blendMode = priorBlendMode_;
         captured_ = false;  // the apply did not take, so a later revert must be refused
         return err(failedPrecondition("SetClipProperties: speed " +
                                       std::to_string(*properties_.speed) + " would lengthen clip " +
@@ -179,6 +182,7 @@ Result<void> SetClipPropertiesCommand::revert(Project& project) {
     clip.fadeIn = priorFadeIn_;
     clip.fadeOut = priorFadeOut_;
     clip.speed = priorSpeed_;
+    clip.blendMode = priorBlendMode_;
     return ok();
 }
 

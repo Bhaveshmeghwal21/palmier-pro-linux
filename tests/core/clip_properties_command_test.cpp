@@ -80,6 +80,22 @@ TEST(SetClipProperties, SettingGainLeavesOpacityAlone) {
     EXPECT_DOUBLE_EQ(onlyClip(project).opacity, 0.4);
 }
 
+TEST(SetClipProperties, BlendModeEditCanBeUndoneIndependently) {
+    const ClipId id = Uuid::generateV4();
+    Project project = projectWithClip(id, 0.4, 1.0);
+    project.tracks[0].clips[0].blendMode = BlendMode::Overlay;
+    Properties properties;
+    properties.blendMode = BlendMode::Difference;
+    SetClipPropertiesCommand command(id, properties);
+
+    EXPECT_TRUE(command.properties().any());
+    ASSERT_TRUE(command.apply(project).isOk());
+    EXPECT_EQ(onlyClip(project).blendMode, BlendMode::Difference);
+    EXPECT_DOUBLE_EQ(onlyClip(project).opacity, 0.4);
+    ASSERT_TRUE(command.revert(project).isOk());
+    EXPECT_EQ(onlyClip(project).blendMode, BlendMode::Overlay);
+}
+
 TEST(SetClipProperties, BothPropertiesCanChangeInOneEdit) {
     const ClipId id = Uuid::generateV4();
     Project project = projectWithClip(id, 1.0, 1.0);

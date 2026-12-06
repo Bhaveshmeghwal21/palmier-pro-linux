@@ -177,6 +177,10 @@ Json ToolSchema::toJsonSchema() const {
         if (uuidApplies(spec)) {
             property.set("format", "uuid");
         }
+        if (spec.kind == JsonKind::Array && spec.minIntegerItem) {
+            property.set("items",
+                         Json::object({{"type", "integer"}, {"minimum", *spec.minIntegerItem}}));
+        }
         if (std::optional<Json> minimum = minimumJson(spec); minimum.has_value()) {
             property.set("minimum", std::move(*minimum));
         }
@@ -282,6 +286,13 @@ Result<void> ToolSchema::validate(const Json& input) const {
                                       std::to_string(*spec.maxLength) + " " +
                                       keywords->unit));
             }
+        }
+        if (spec.kind == JsonKind::Array && spec.minIntegerItem &&
+            std::any_of(value->asArray().begin(), value->asArray().end(), [&](const Json& item) {
+                return !item.isInt() || item.asInt() < *spec.minIntegerItem;
+            })) {
+            return err(invalidArgument("field '" + spec.name + "' must contain integers >= " +
+                                       std::to_string(*spec.minIntegerItem)));
         }
     }
 

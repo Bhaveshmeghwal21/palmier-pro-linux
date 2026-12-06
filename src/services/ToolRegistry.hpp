@@ -67,8 +67,8 @@ namespace palmier::services {
 
 class ProjectSession;  // services/ProjectSession.hpp — the current project.
 
-/// Internal image payload for timeline.capture_frame. MCP moves it into an image content block.
-inline constexpr std::string_view kCaptureFramePreviewPngField = "previewPngBase64";
+/// Internal PNG payload for timeline previews. MCP moves it into an image content block.
+inline constexpr std::string_view kTimelinePreviewPngField = "previewPngBase64";
 
 // ---------------------------------------------------------------------------
 // Tool descriptor
@@ -175,6 +175,9 @@ struct ToolRegistryHooks {
     /// live `gpu::Compositor` and an image encoder. Empty ⇒ the tool reports
     /// Unsupported ("no image encoder is configured").
     Tool::Handler captureFrame;
+
+    /// Handles `timeline.capture_contact_sheet` using the live compositor and preview encoder.
+    Tool::Handler captureContactSheet;
 };
 
 // ---------------------------------------------------------------------------

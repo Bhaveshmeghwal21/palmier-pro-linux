@@ -47,6 +47,8 @@ std::string_view effectTypeName(EffectType type) noexcept {
             return "secondary_grade";
         case EffectType::ChromaKey:
             return "chroma_key";
+        case EffectType::CornerPin:
+            return "corner_pin";
         case EffectType::Custom:
             return "custom";
     }

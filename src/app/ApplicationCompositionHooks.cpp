@@ -310,7 +310,7 @@ Result<void> checkReplacementDecodes(const std::filesystem::path& path,
             out.set("revision", static_cast<std::int64_t>(revision));
             out.set("width", static_cast<std::int64_t>(image.width));
             out.set("height", static_cast<std::int64_t>(image.height));
-            out.set(std::string(kCaptureFramePreviewPngField), std::move(image.pngBase64));
+            out.set(std::string(kTimelinePreviewPngField), std::move(image.pngBase64));
             return out;
         }
 
@@ -331,6 +331,53 @@ Result<void> checkReplacementDecodes(const std::filesystem::path& path,
 
         Json out = Json::object();
         out.set("outputPath", outputPath.string());
+        return out;
+    };
+}
+
+[[nodiscard]] services::Tool::Handler makeCaptureContactSheetHook(
+    gpu::Compositor& compositor, services::ProjectSession& session,
+    services::FramePreviewEncoder previewEncoder) {
+    return [&compositor, &session, encoder = std::move(previewEncoder)](
+               const services::Json& in) -> Result<services::Json> {
+        using namespace palmier::services;
+
+        const Json* requested = in.find("positionsNs");
+        if (requested == nullptr || !requested->isArray() ||
+            requested->asArray().size() < kContactSheetMinFrames ||
+            requested->asArray().size() > kContactSheetMaxFrames) {
+            return err<Json>(
+                invalidArgument("'positionsNs' must be an array with 2 to 6 positions"));
+        }
+        std::vector<Duration> positions;
+        positions.reserve(requested->asArray().size());
+        for (const Json& position : requested->asArray()) {
+            if (!position.isInt()) {
+                return err<Json>(invalidArgument("'positionsNs' must contain integers"));
+            }
+            positions.push_back(Duration::fromNanoseconds(position.asInt()));
+        }
+
+        const std::uint64_t revision = session.revision();
+        const Project project = session.engine().snapshot();
+        auto captured = captureFrameContactSheet(compositor, project, positions, encoder);
+        if (captured.isError()) return err<Json>(std::move(captured).error());
+
+        EncodedContactSheet sheet = std::move(captured).value();
+        Json tiles = Json::array();
+        for (const ContactSheetTile& tile : sheet.tiles) {
+            tiles.push_back(Json::object({{"positionNs", tile.position.nanoseconds()},
+                                          {"x", static_cast<std::int64_t>(tile.x)},
+                                          {"y", static_cast<std::int64_t>(tile.y)},
+                                          {"width", static_cast<std::int64_t>(tile.width)},
+                                          {"height", static_cast<std::int64_t>(tile.height)}}));
+        }
+        Json out = Json::object();
+        out.set("revision", static_cast<std::int64_t>(revision));
+        out.set("width", static_cast<std::int64_t>(sheet.image.width));
+        out.set("height", static_cast<std::int64_t>(sheet.image.height));
+        out.set("tiles", std::move(tiles));
+        out.set(std::string(kTimelinePreviewPngField), std::move(sheet.image.pngBase64));
         return out;
     };
 }

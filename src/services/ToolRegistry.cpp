@@ -129,6 +129,8 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeApplyLayoutTool(session));
     registry.add(detail::makeSetKeyframesTool(session));
     registry.add(detail::makeTrimClipTool(session));
+    registry.add(detail::makeSlipClipTool(session));
+    registry.add(detail::makeRollEditTool(session));
     registry.add(detail::makeSplitClipTool(session));
     registry.add(detail::makeReorderClipsTool(session));
     // Ripple editing sits with the clip edits it is a variant of (task 8.2).
@@ -150,6 +152,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     // Captions and transcription sits right after text and titles
     // (usable-editor task 13.2).
     registry.add(detail::makeAddCaptionCueTool(session));
+    registry.add(detail::makeImportCaptionsTool(session));
     registry.add(detail::makeSetCaptionTextTool(session));
     registry.add(detail::makeRetimeCaptionCueTool(session));
     registry.add(detail::makeRemoveCaptionCueTool(session));
@@ -161,6 +164,8 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(
         detail::makeTranscribeToCaptionsTool(session, std::move(hooks.transcribeToCaptions)));
     registry.add(detail::makeCaptureFrameTool(session, std::move(hooks.captureFrame)));
+    registry.add(
+        detail::makeCaptureContactSheetTool(session, std::move(hooks.captureContactSheet)));
     registry.add(detail::makeExportTool(session, std::move(hooks.exportTimeline)));
     return registry;
 }

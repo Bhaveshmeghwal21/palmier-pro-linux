@@ -82,6 +82,8 @@ enum class EffectType {
     SecondaryGrade,
     /// A chroma matte that attenuates alpha around a selected RGB color.
     ChromaKey,
+    /// Projects the frame into a four-corner region with transparent surroundings.
+    CornerPin,
     Custom,
 };
 
@@ -175,11 +177,12 @@ struct ColorGradeValues {
 /// thing that falls behind the enum. An effect type that renders but cannot be created through
 /// a tool is invisible to the agent surface and to every scripted workflow, with nothing
 /// failing to say so; this spec added three effect types, and the risk was identical each time.
-inline constexpr std::array<EffectType, 12> kAllEffectTypes{
+inline constexpr std::array<EffectType, 13> kAllEffectTypes{
     EffectType::Brightness,     EffectType::Contrast,   EffectType::Blur,
     EffectType::CropTransform,  EffectType::ColorGrade, EffectType::InvertColors,
     EffectType::ToneCurve,      EffectType::Lut,        EffectType::Denoise,
-    EffectType::SecondaryGrade, EffectType::ChromaKey,  EffectType::Custom};
+    EffectType::SecondaryGrade, EffectType::ChromaKey,  EffectType::CornerPin,
+    EffectType::Custom};
 
 /// Chroma key parameters in normalized units. Tolerance is the fully transparent
 /// radius and softness is the width of the transition back to the original alpha.

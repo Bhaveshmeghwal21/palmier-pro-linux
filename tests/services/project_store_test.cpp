@@ -363,11 +363,28 @@ TEST(ProjectStore, LegacyLinearAndSmoothKeyframesLoadWithoutBezierHandles) {
 }
 
 TEST(ProjectStore, WritesTheCurrentSchemaVersion) {
-    // Schema 1.9 is what this build writes; the addition over 1.8 is Project::markers
-    // (core/Marker.hpp; upstream parity, the `timeline` tool category's marker gap).
-    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 9));
-    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.9\""),
+    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 10));
+    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.10\""),
               std::string::npos);
+}
+
+TEST(ProjectStore, LegacyBlendModeDefaultsToNormalAndOnlyNonNormalRequiresSchemaUpgrade) {
+    Project project = makeSampleProject();
+    project.version = SchemaVersion(1, 9);
+    const auto oldDocument = serializeProject(project);
+    EXPECT_EQ(oldDocument.find("\"blendMode\""), std::string::npos);
+    const auto legacy = deserializeProject(oldDocument);
+    ASSERT_TRUE(legacy.isOk()) << legacy.error().toString();
+    EXPECT_EQ(legacy.value().tracks[0].clips[0].blendMode, BlendMode::Normal);
+    EXPECT_EQ(serializeProject(legacy.value()), oldDocument);
+
+    project.tracks[0].clips[0].blendMode = BlendMode::Screen;
+    const auto document = serializeProject(project);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    EXPECT_EQ(loaded.value().version, SchemaVersion(1, 10));
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].blendMode, BlendMode::Screen);
+    EXPECT_EQ(serializeProject(loaded.value()), document);
 }
 
 // Requirement 7.3: the bump must cost an existing document nothing. An effect with no

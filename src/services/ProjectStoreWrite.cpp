@@ -118,6 +118,10 @@ void writeClip(JsonWriter& w, const Clip& clip) {
     w.valueDouble(clip.gain);
     w.key("opacity");
     w.valueDouble(clip.opacity);
+    if (clip.blendMode != BlendMode::Normal) {
+        w.key("blendMode");
+        w.valueString(blendModeName(clip.blendMode));
+    }
     // Schema 1.6: where the picture sits on the canvas, and the clip's own edge fades.
     w.key("transform");
     w.beginObject();

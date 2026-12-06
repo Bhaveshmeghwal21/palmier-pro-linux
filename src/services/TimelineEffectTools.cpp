@@ -27,14 +27,15 @@ Tool makeAddEffectTool(ProjectSession* session) {
     // correspondingly permissive (it takes the numeric members and ignores the
     // rest), so schema and handler still accept the same objects.
     t.schema.arg(uuidArg("clipId", true, "UUID of the target clip."))
-        .arg(ArgSpec{.name = "type",
-                     .kind = JsonKind::String,
-                     .required = true,
-                     .description =
-                         "Effect type: brightness, contrast, blur, "
-                         "crop_transform, color_grade, invert_colors, "
-                         "tone_curve, lut, denoise, secondary_grade, chroma_key, custom.",
-                     .enumValues = effectTypeValues()})
+        .arg(ArgSpec{
+            .name = "type",
+            .kind = JsonKind::String,
+            .required = true,
+            .description =
+                "Effect type: brightness, contrast, blur, "
+                "crop_transform, color_grade, invert_colors, "
+                "tone_curve, lut, denoise, secondary_grade, chroma_key, corner_pin, custom.",
+            .enumValues = effectTypeValues()})
         .arg(ArgSpec{.name = "parameters",
                      .kind = JsonKind::Object,
                      .description = "Named numeric effect parameters."});

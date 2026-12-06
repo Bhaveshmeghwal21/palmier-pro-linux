@@ -161,6 +161,47 @@ private:
     bool captured_ = false;
 };
 
+/// Shift both source edges together and leave the clip fixed on the timeline.
+class SlipClipCommand final : public EditCommand {
+public:
+    SlipClipCommand(ClipId clipId, Duration sourceDelta, Duration sourceDuration);
+
+    [[nodiscard]] std::string_view name() const noexcept override { return "SlipClip"; }
+    [[nodiscard]] Result<void> apply(Project& project) override;
+    [[nodiscard]] Result<void> revert(Project& project) override;
+
+private:
+    ClipId clipId_;
+    Duration sourceDelta_;
+    Duration sourceDuration_;
+    std::optional<Duration> priorSourceIn_;
+    Duration priorSourceOut_;
+};
+
+/// Move the cut between two adjacent clips, preserving the outer timeline edges.
+class RollEditCommand final : public EditCommand {
+public:
+    RollEditCommand(ClipId leftClipId, ClipId rightClipId, Duration boundary,
+                    Duration leftSourceDuration);
+
+    [[nodiscard]] std::string_view name() const noexcept override { return "RollEdit"; }
+    [[nodiscard]] Result<void> apply(Project& project) override;
+    [[nodiscard]] Result<void> revert(Project& project) override;
+
+private:
+    struct PriorCut {
+        Duration leftSourceOut;
+        Duration rightSourceIn;
+        Duration rightTimelineStart;
+    };
+
+    ClipId leftClipId_;
+    ClipId rightClipId_;
+    Duration boundary_;
+    Duration leftSourceDuration_;
+    std::optional<PriorCut> prior_;
+};
+
 // ---------------------------------------------------------------------------
 // SplitClipCommand â€” split a clip at an interior playhead into two clips.
 // ---------------------------------------------------------------------------

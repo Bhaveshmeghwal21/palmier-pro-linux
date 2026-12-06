@@ -75,6 +75,7 @@ Json serializeClip(const Clip& clip) {
     out.set("durationNs", static_cast<std::int64_t>(clip.duration().nanoseconds()));
     out.set("opacity", clip.opacity);
     out.set("gain", clip.gain);
+    out.set("blendMode", blendModeName(clip.blendMode));
 
     Json effects = Json::array();
     for (const Effect& e : clip.effects) effects.push_back(serializeEffect(e));

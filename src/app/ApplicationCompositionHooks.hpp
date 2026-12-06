@@ -101,6 +101,11 @@ public:
     gpu::Compositor& compositor, services::ProjectSession& session, services::ImageEncoder encoder,
     services::FramePreviewEncoder previewEncoder);
 
+/// Adapts `timeline.capture_contact_sheet` onto the composed Compositor.
+[[nodiscard]] services::Tool::Handler makeCaptureContactSheetHook(
+    gpu::Compositor& compositor, services::ProjectSession& session,
+    services::FramePreviewEncoder previewEncoder);
+
 }  // namespace palmier::app::detail
 
 #endif  // PALMIER_APP_APPLICATIONCOMPOSITIONHOOKS_HPP

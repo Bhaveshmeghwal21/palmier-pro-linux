@@ -175,16 +175,12 @@ Tool makeMoveClipTool(ProjectSession* session) {
 Tool makeSetClipPropertiesTool(ProjectSession* session) {
     Tool t;
     t.name = kSetClipProperties;
-    t.description = "Change a clip's opacity or audio gain after it has been created.";
-    // Both fields are optional and an absent field leaves the clip's value alone, so a caller
-    // can change one property without knowing the other. The bounds match Clip's invariants
-    // (ProjectValidation: opacity within [0,1], gain >= 0) so an out-of-range value is refused
-    // by the schema with the range in the message, rather than by validation after the edit has
-    // been built.
-    //
-    // A call naming neither property is an applied no-op, not a refusal: "at least one of
-    // these optional arguments" is a relation between arguments that the schema cannot state,
-    // and the suite asserts that whatever the advertised schema accepts the handler accepts.
+    t.description = "Change a clip's properties, including opacity, gain, and blend mode.";
+    std::vector<std::string> blendModeValues;
+    blendModeValues.reserve(kBlendModes.size());
+    for (const auto& [mode, name] : kBlendModes) {
+        blendModeValues.emplace_back(name);
+    }
     t.schema.arg(uuidArg("clipId", true, "UUID of the clip to change."))
         .arg(ArgSpec{.name = "opacity",
                      .kind = JsonKind::Number,
@@ -230,7 +226,11 @@ Tool makeSetClipPropertiesTool(ProjectSession* session) {
                      .description = "Playback rate; 2.0 plays twice as fast and halves the "
                                     "clip's timeline length.",
                      .minNum = 0.01,
-                     .maxNum = 100.0});
+                     .maxNum = 100.0})
+        .arg(ArgSpec{.name = "blendMode",
+                     .kind = JsonKind::String,
+                     .description = "How the picture blends over lower layers.",
+                     .enumValues = std::move(blendModeValues)});
     t.handler = [session](const Json& in) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kSetClipProperties));
         TimelineEngine& engine = session->engine();
@@ -259,11 +259,17 @@ Tool makeSetClipPropertiesTool(ProjectSession* session) {
             props.fadeOut = Duration::fromNanoseconds(in.intOr("fadeOutNs", 0));
         }
         if (in.find("speed") != nullptr) props.speed = in.doubleOr("speed", 1.0);
+        if (const Json* blendMode = in.find("blendMode")) {
+            props.blendMode =
+                blendMode->isString() ? parseBlendMode(blendMode->asString()) : std::nullopt;
+            if (!props.blendMode) return err<Json>(invalidArgument("unknown clip blend mode"));
+        }
 
         Json out = Json::object();
         out.set("clipId", clipId.value().toString());
         if (props.opacity.has_value()) out.set("opacity", *props.opacity);
         if (props.gain.has_value()) out.set("gain", *props.gain);
+        if (props.blendMode) out.set("blendMode", blendModeName(*props.blendMode));
         return applyCommand(engine,
                             std::make_unique<SetClipPropertiesCommand>(clipId.value(), props),
                             std::move(out));
@@ -492,6 +498,66 @@ Tool makeTrimClipTool(ProjectSession* session) {
                             std::move(out));
     };
     return t;
+}
+
+Tool makeSlipClipTool(ProjectSession* session) {
+    Tool tool;
+    tool.name = kSlipClip;
+    tool.description = "Shift both source edges while keeping the clip fixed on the timeline.";
+    tool.schema.arg(uuidArg("clipId", true, "UUID of the media clip to slip."))
+        .arg(intArg("deltaNs", true, "Signed source-time shift in nanoseconds."))
+        .arg(intArg("sourceDurationNs", true, "Full source media length in nanoseconds.", 1));
+    tool.handler = [session](const Json& input) -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen(kSlipClip));
+        const auto clipId = requireUuid(input, "clipId");
+        if (clipId.isError()) return err<Json>(clipId.error());
+        const auto delta = requireInt(input, "deltaNs");
+        if (delta.isError()) return err<Json>(delta.error());
+        const auto sourceDuration = requireInt(input, "sourceDurationNs");
+        if (sourceDuration.isError()) return err<Json>(sourceDuration.error());
+
+        Json result = Json::object();
+        result.set("clipId", clipId.value().toString());
+        return applyCommand(session->engine(),
+                            std::make_unique<SlipClipCommand>(
+                                clipId.value(), Duration::fromNanoseconds(delta.value()),
+                                Duration::fromNanoseconds(sourceDuration.value())),
+                            std::move(result));
+    };
+    return tool;
+}
+
+Tool makeRollEditTool(ProjectSession* session) {
+    Tool tool;
+    tool.name = kRollEdit;
+    tool.description = "Move the shared cut between adjacent media clips while preserving "
+                       "their outer timeline edges.";
+    tool.schema.arg(uuidArg("leftClipId", true, "UUID of the clip before the cut."))
+        .arg(uuidArg("rightClipId", true, "UUID of the clip after the cut."))
+        .arg(intArg("boundaryNs", true, "New timeline position of the cut in nanoseconds.", 0))
+        .arg(intArg("leftSourceDurationNs", true, "Full length of the left clip's source.", 1));
+    tool.handler = [session](const Json& input) -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen(kRollEdit));
+        const auto left = requireUuid(input, "leftClipId");
+        if (left.isError()) return err<Json>(left.error());
+        const auto right = requireUuid(input, "rightClipId");
+        if (right.isError()) return err<Json>(right.error());
+        const auto boundary = requireInt(input, "boundaryNs");
+        if (boundary.isError()) return err<Json>(boundary.error());
+        const auto sourceDuration = requireInt(input, "leftSourceDurationNs");
+        if (sourceDuration.isError()) return err<Json>(sourceDuration.error());
+
+        Json result = Json::object();
+        result.set("leftClipId", left.value().toString());
+        result.set("rightClipId", right.value().toString());
+        return applyCommand(
+            session->engine(),
+            std::make_unique<RollEditCommand>(left.value(), right.value(),
+                                              Duration::fromNanoseconds(boundary.value()),
+                                              Duration::fromNanoseconds(sourceDuration.value())),
+            std::move(result));
+    };
+    return tool;
 }
 
 // ---------------------------------------------------------------------------

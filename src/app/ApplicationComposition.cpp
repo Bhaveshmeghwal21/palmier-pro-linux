@@ -382,6 +382,8 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
         detail::makeTranscribeToCaptionsHook(*transcriptionService_, *session_);
     hooks.captureFrame = detail::makeCaptureFrameHook(*compositor_, *session_, config.imageEncoder,
                                                       config.framePreviewEncoder);
+    hooks.captureContactSheet =
+        detail::makeCaptureContactSheetHook(*compositor_, *session_, config.framePreviewEncoder);
     hooks.exportTimeline =
         services::makeExportToolHandler(*exportCoordinator_, *session_, config.exportToolOptions);
     hooks.importMedia = [service = mediaImportService_.get()](const std::filesystem::path& path) {

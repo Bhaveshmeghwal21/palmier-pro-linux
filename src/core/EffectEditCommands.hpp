@@ -261,13 +261,14 @@ public:
         std::optional<Duration> fadeIn;
         std::optional<Duration> fadeOut;
         std::optional<double> speed;
+        std::optional<BlendMode> blendMode;
 
         /// True when at least one field is present.
         [[nodiscard]] bool any() const noexcept {
             return opacity.has_value() || gain.has_value() || centerX.has_value() ||
                    centerY.has_value() || scale.has_value() || rotationDegrees.has_value() ||
                    flipHorizontal.has_value() || flipVertical.has_value() || fadeIn.has_value() ||
-                   fadeOut.has_value() || speed.has_value();
+                   fadeOut.has_value() || speed.has_value() || blendMode.has_value();
         }
     };
 
@@ -292,6 +293,7 @@ private:
     Duration priorFadeIn_{Duration::zero()};
     Duration priorFadeOut_{Duration::zero()};
     double priorSpeed_{kUnitSpeed};
+    BlendMode priorBlendMode_{BlendMode::Normal};
     bool captured_{false};  // set on apply so revert can refuse without one
 };
 

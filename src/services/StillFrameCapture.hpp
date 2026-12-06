@@ -28,7 +28,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "core/Duration.hpp"
 #include "core/Project.hpp"
@@ -50,11 +52,26 @@ using ImageEncoder = std::function<Result<void>(const std::uint8_t* rgba, std::u
 inline constexpr int kFramePreviewMaxEdge = 640;
 inline constexpr std::size_t kFramePreviewMaxPngBytes = 512 * 1024;
 inline constexpr std::size_t kFramePreviewMaxBase64Bytes = ((kFramePreviewMaxPngBytes + 2) / 3) * 4;
+inline constexpr std::size_t kContactSheetMinFrames = 2;
+inline constexpr std::size_t kContactSheetMaxFrames = 6;
 
 struct EncodedFramePreview {
     std::string pngBase64;
     std::uint32_t width;
     std::uint32_t height;
+};
+
+struct ContactSheetTile {
+    Duration position;
+    std::uint32_t x;
+    std::uint32_t y;
+    std::uint32_t width;
+    std::uint32_t height;
+};
+
+struct EncodedContactSheet {
+    EncodedFramePreview image;
+    std::vector<ContactSheetTile> tiles;
 };
 
 /// Encode tightly packed RGBA8 pixels in memory. The dimensions describe the encoded preview.
@@ -80,6 +97,12 @@ using FramePreviewEncoder = std::function<Result<EncodedFramePreview>(
                                                               const Project& project,
                                                               Duration position,
                                                               const FramePreviewEncoder& encoder);
+
+/// Render several positions from one project into a two-column PNG, in the given order.
+/// Tile bounds are pixels in the encoded image, measured from its top-left corner.
+[[nodiscard]] Result<EncodedContactSheet> captureFrameContactSheet(
+    gpu::Compositor& compositor, const Project& project, std::span<const Duration> positions,
+    const FramePreviewEncoder& encoder);
 
 }  // namespace palmier::services
 

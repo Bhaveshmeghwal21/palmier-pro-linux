@@ -1778,6 +1778,7 @@ palmier_register_test(palmier_services_tool_schema_tests)
 # EditCommands), as the other standalone service tests do.
 # ---------------------------------------------------------------------------
 add_executable(palmier_services_tool_registry_schema_tests
+    services/agent_editing_tools_test.cpp
     services/tool_registry_schema_test.cpp
     ${PALMIER_TOOL_SURFACE_SOURCES}
     "${PROJECT_SOURCE_DIR}/src/services/ToolSchema.cpp"
@@ -1987,6 +1988,7 @@ palmier_register_test(palmier_services_media_import_tests)
 add_executable(palmier_services_session_tools_tests
     services/session_media_track_tools_test.cpp
     services/media_relink_tools_test.cpp
+    services/subtitle_import_tools_test.cpp
     services/timeline_track_tools_property_test.cpp
     services/timeline_marker_tools_test.cpp
     ${PALMIER_TOOL_SURFACE_SOURCES}
@@ -2526,6 +2528,7 @@ palmier_register_test(palmier_ui_preview_playback_tests)
 # ---------------------------------------------------------------------------
 if(TARGET Qt6::Widgets)
     add_executable(palmier_ui_shell_tests
+        ui/image_encoder_test.cpp
         ui/shell_layout_property_test.cpp
         ui/shell_unit_test.cpp)
     target_include_directories(palmier_ui_shell_tests PRIVATE

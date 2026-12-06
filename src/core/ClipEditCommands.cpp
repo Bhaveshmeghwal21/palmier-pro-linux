@@ -10,6 +10,8 @@
 #include "core/EditCommands.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -250,6 +252,141 @@ Result<void> TrimClipCommand::revert(Project& project) {
     clip.sourceIn = priorSourceIn_;
     clip.sourceOut = priorSourceOut_;
     clip.timelineStart = priorTimelineStart_;
+    return ok();
+}
+
+// ===========================================================================
+// SlipClipCommand and RollEditCommand
+// ===========================================================================
+
+SlipClipCommand::SlipClipCommand(ClipId clipId, Duration sourceDelta, Duration sourceDuration)
+    : clipId_(clipId), sourceDelta_(sourceDelta), sourceDuration_(sourceDuration) {}
+
+Result<void> SlipClipCommand::apply(Project& project) {
+    const auto location = findClip(project, clipId_);
+    if (!location) return err(notFound("slip: clip " + idLabel(clipId_) + " not found"));
+    Clip& clip = location->track->clips[location->index];
+    if (clip.isTextClip() || clip.isCaptionCue()) {
+        return err(failedPrecondition("slip requires a media clip"));
+    }
+    if (clip.sourceIn.isNegative() || clip.sourceOut > sourceDuration_ ||
+        sourceDelta_ < -clip.sourceIn || sourceDelta_ > sourceDuration_ - clip.sourceOut) {
+        return err(outOfRange("slip exceeds the clip's available source handles"));
+    }
+    priorSourceIn_ = clip.sourceIn;
+    priorSourceOut_ = clip.sourceOut;
+    clip.sourceIn += sourceDelta_;
+    clip.sourceOut += sourceDelta_;
+    return ok();
+}
+
+Result<void> SlipClipCommand::revert(Project& project) {
+    if (!priorSourceIn_) return err(failedPrecondition("slip has not been applied"));
+    const auto location = findClip(project, clipId_);
+    if (!location) return err(notFound("slip: clip " + idLabel(clipId_) + " not found"));
+    Clip& clip = location->track->clips[location->index];
+    clip.sourceIn = *priorSourceIn_;
+    clip.sourceOut = priorSourceOut_;
+    return ok();
+}
+
+namespace {
+
+// Round-trip the mapping before changing either clip. At slow speeds, adjacent
+// source ticks can fall several timeline ticks apart.
+std::optional<Duration> exactSourceSpan(Duration timelineSpan, double speed) {
+    constexpr double limit = static_cast<double>(std::numeric_limits<std::int64_t>::max());
+    const double scaled = static_cast<double>(timelineSpan.nanoseconds()) * speed;
+    if (!isUsableSpeed(speed) || scaled < 0.5 || scaled >= limit) return std::nullopt;
+    const Duration sourceSpan = sourceDeltaForTimeline(timelineSpan, speed);
+    if (static_cast<double>(sourceSpan.nanoseconds()) * (1.0 / speed) >= limit ||
+        timelineLengthForSource(sourceSpan, speed) != timelineSpan) {
+        return std::nullopt;
+    }
+    return sourceSpan;
+}
+
+}  // namespace
+
+RollEditCommand::RollEditCommand(ClipId leftClipId, ClipId rightClipId, Duration boundary,
+                                 Duration leftSourceDuration)
+    : leftClipId_(leftClipId),
+      rightClipId_(rightClipId),
+      boundary_(boundary),
+      leftSourceDuration_(leftSourceDuration) {}
+
+Result<void> RollEditCommand::apply(Project& project) {
+    const auto leftLocation = findClip(project, leftClipId_);
+    const auto rightLocation = findClip(project, rightClipId_);
+    if (!leftLocation || !rightLocation) return err(notFound("roll: clip not found"));
+    if (leftLocation->track != rightLocation->track ||
+        leftLocation->index + 1 != rightLocation->index) {
+        return err(failedPrecondition("roll requires consecutive clips on the same track"));
+    }
+    auto& clips = leftLocation->track->clips;
+    Clip& left = clips[leftLocation->index];
+    Clip& right = clips[rightLocation->index];
+    if (left.isTextClip() || left.isCaptionCue() || right.isTextClip() || right.isCaptionCue()) {
+        return err(failedPrecondition("roll requires two media clips"));
+    }
+    if (left.timelineEnd() != right.timelineStart ||
+        (right.transitionIn && right.transitionIn->duration.isPositive())) {
+        return err(failedPrecondition("roll requires a shared cut without a transition"));
+    }
+
+    const Duration rightEnd = right.timelineEnd();
+    if (boundary_ <= left.timelineStart || boundary_ >= rightEnd) {
+        return err(outOfRange("roll boundary must leave both clips on the timeline"));
+    }
+    if ((leftLocation->index > 0 && boundary_ < clips[leftLocation->index - 1].timelineEnd()) ||
+        (rightLocation->index + 1 < clips.size() &&
+         boundary_ > clips[rightLocation->index + 1].timelineStart)) {
+        return err(failedPrecondition("roll boundary crosses an adjoining transition"));
+    }
+    const Duration minimum =
+        std::max(project.timelineFps.frameDuration(), Duration::fromNanoseconds(1));
+    const Duration leftSpan = boundary_ - left.timelineStart;
+    const Duration rightSpan = rightEnd - boundary_;
+    if (leftSpan < minimum || rightSpan < minimum) {
+        return err(outOfRange("roll must leave at least one timeline frame per clip"));
+    }
+    if (boundary_ == right.timelineStart) {
+        if (left.sourceIn.isNegative() || left.sourceOut > leftSourceDuration_ ||
+            right.sourceIn.isNegative()) {
+            return err(outOfRange("roll exceeds the clips' available source handles"));
+        }
+        prior_ = PriorCut{left.sourceOut, right.sourceIn, right.timelineStart};
+        return ok();
+    }
+
+    const auto leftSourceSpan = exactSourceSpan(leftSpan, left.speed);
+    const auto rightSourceSpan = exactSourceSpan(rightSpan, right.speed);
+    if (!leftSourceSpan || !rightSourceSpan) {
+        return err(outOfRange("roll boundary cannot be represented at the clips' playback speeds"));
+    }
+    if (left.sourceIn.isNegative() || left.sourceIn > leftSourceDuration_ ||
+        *leftSourceSpan > leftSourceDuration_ - left.sourceIn ||
+        *rightSourceSpan > right.sourceOut) {
+        return err(outOfRange("roll exceeds the clips' available source handles"));
+    }
+
+    prior_ = PriorCut{left.sourceOut, right.sourceIn, right.timelineStart};
+    left.sourceOut = left.sourceIn + *leftSourceSpan;
+    right.sourceIn = right.sourceOut - *rightSourceSpan;
+    right.timelineStart = boundary_;
+    return ok();
+}
+
+Result<void> RollEditCommand::revert(Project& project) {
+    if (!prior_) return err(failedPrecondition("roll has not been applied"));
+    const auto leftLocation = findClip(project, leftClipId_);
+    const auto rightLocation = findClip(project, rightClipId_);
+    if (!leftLocation || !rightLocation) return err(notFound("roll: clip not found"));
+    Clip& left = leftLocation->track->clips[leftLocation->index];
+    Clip& right = rightLocation->track->clips[rightLocation->index];
+    left.sourceOut = prior_->leftSourceOut;
+    right.sourceIn = prior_->rightSourceIn;
+    right.timelineStart = prior_->rightTimelineStart;
     return ok();
 }
 

@@ -162,6 +162,43 @@ TEST(CompositorRender, TopOpaqueLayerOccludesLowerLayers) {
     EXPECT_EQ(firstPixel(rf.value()), green);
 }
 
+TEST(CompositorRender, ClipBlendModesCombineSourceAndBackdropChannels) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const Clip backdrop = makeClip();
+    Clip source = makeClip();
+    compositor.setFrameProvider([lower = backdrop.id](const Clip& clip, Duration) {
+        return SourceFrame::solid(
+            1, 1, clip.id == lower ? RgbaColor{64, 128, 192, 255} : RgbaColor{192, 128, 64, 255});
+    });
+    const std::pair<BlendMode, RgbaColor> cases[] = {
+        {BlendMode::Normal, {192, 128, 64, 255}},  {BlendMode::Multiply, {48, 64, 48, 255}},
+        {BlendMode::Screen, {208, 192, 208, 255}}, {BlendMode::Overlay, {96, 128, 161, 255}},
+        {BlendMode::Add, {255, 255, 255, 255}},    {BlendMode::Difference, {128, 0, 128, 255}},
+    };
+    for (const auto& [mode, expected] : cases) {
+        SCOPED_TRACE(blendModeName(mode));
+        source.blendMode = mode;
+        const Project project = makeProject({makeVideoTrack({backdrop}), makeVideoTrack({source})});
+        const auto frame = compositor.renderAt(project, kAt, RenderTarget{1, 1});
+        ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+        EXPECT_EQ(firstPixel(frame.value()), expected);
+    }
+}
+
+TEST(CompositorRender, BlendModeIgnoresHiddenBackdropColorAndHonorsClipOpacity) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    Clip clip = makeClip(0.5);
+    clip.blendMode = BlendMode::Multiply;
+    const Project project = makeProject({makeVideoTrack({clip})});
+    compositor.setFrameProvider(solidProvider(1, 1, RgbaColor{200, 80, 20, 255}));
+
+    const auto frame = compositor.renderAt(project, kAt, RenderTarget{1, 1, {0, 0, 255, 0}});
+    ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+    EXPECT_EQ(firstPixel(frame.value()), (RgbaColor{100, 40, 10, 128}));
+}
+
 // --- Export and Preview agree on every effect this spec adds ---------------
 //
 // Requirement 8.2 (monitoring-and-grading): assert that export and Preview agree for every
@@ -311,6 +348,59 @@ TEST(CompositorRender, AppliesPerClipBrightnessEffect) {
     EXPECT_NEAR(out.r, 151, 1); // 100 + 0.2*255
     EXPECT_NEAR(out.g, 151, 1);
     EXPECT_NEAR(out.b, 151, 1);
+}
+
+TEST(EffectMix, ZeroBypassesAnEffectAndHalfBlendsTheOriginalAndProcessedColors) {
+    Effect effect = Effect::brightness(0.4);
+    std::vector<std::uint8_t> pixels{10, 20, 30, 255};
+    const auto original = pixels;
+    effect.parameters["mix"] = 0.0;
+    applyEffectSoftware(effect, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, original);
+
+    effect.parameters["mix"] = 0.5;
+    applyEffectSoftware(effect, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{61, 71, 81, 255}));
+}
+
+TEST(EffectMix, MixPreservesTheColorOfPartiallyKeyedPixels) {
+    const Effect key{Uuid::generateV4(), EffectType::ChromaKey, {{"mix", 0.5}}};
+    std::vector<std::uint8_t> pixels{0, 255, 0, 200};
+    applyEffectSoftware(key, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 255, 0, 100}));
+}
+
+TEST(CornerPin, MapsAnImageToATrapezoidWithTransparentPixelsOutside) {
+    std::vector<std::uint8_t> pixels(8 * 8 * 4, 255);
+    for (std::size_t y = 0; y < 8; ++y) {
+        for (std::size_t x = 0; x < 8; ++x) {
+            pixels[(y * 8 + x) * 4] = static_cast<std::uint8_t>(y * 30);
+        }
+    }
+    const Effect pin{
+        Uuid::generateV4(), EffectType::CornerPin, {{"topLeftX", 0.25}, {"topRightX", 0.75}}};
+
+    applyEffectSoftware(pin, pixels.data(), 8, 8);
+
+    const auto alpha = [&](std::size_t x, std::size_t y) { return pixels[(y * 8 + x) * 4 + 3]; };
+    EXPECT_EQ(alpha(0, 0), 0);
+    EXPECT_EQ(alpha(7, 0), 0);
+    EXPECT_EQ(alpha(3, 0), 255);
+    EXPECT_EQ(alpha(0, 7), 255);
+    EXPECT_EQ(alpha(7, 7), 255);
+    EXPECT_NEAR(pixels[(4 * 8 + 3) * 4], 158, 1);
+}
+
+TEST(CornerPin, DefaultAndCrossedCornersPassThroughTheOriginalPixels) {
+    const std::vector<std::uint8_t> original{255, 0, 0, 128, 0, 255, 0, 255};
+    std::vector<std::uint8_t> pixels = original;
+    Effect pin{Uuid::generateV4(), EffectType::CornerPin};
+    applyEffectSoftware(pin, pixels.data(), 2, 1);
+    EXPECT_EQ(pixels, original);
+
+    pin.parameters = {{"topLeftX", 1.0}, {"topRightX", 0.0}};
+    applyEffectSoftware(pin, pixels.data(), 2, 1);
+    EXPECT_EQ(pixels, original);
 }
 
 TEST(ChromaKey, RemovesMatchingChromaAcrossBrightnessValues) {

@@ -460,11 +460,12 @@ private:
     move.set("timelineStartNs", 6 * kSecond);
     observer.run("timeline.move_clip", move);
 
-    // Both properties at once, so each optional field of the rendered payload is observed.
+    // Set the optional properties that the tool returns.
     services::Json clipProps = object();
     clipProps.set("clipId", secondClip);
     clipProps.set("opacity", services::Json(0.5));
     clipProps.set("gain", services::Json(0.75));
+    clipProps.set("blendMode", services::Json("screen"));
     observer.run("timeline.set_clip_properties", clipProps);
 
     // Two keyframes so the rendered keyframeCount is a number a reader can check.
@@ -500,12 +501,27 @@ private:
     trim.set("sourceDurationNs", 4 * kSecond);
     observer.run("timeline.trim_clip", trim);
 
+    services::Json slip = object();
+    slip.set("clipId", firstClip);
+    slip.set("deltaNs", kSecond / 4);
+    slip.set("sourceDurationNs", 4 * kSecond);
+    observer.run("timeline.slip_clip", slip);
+    observer.run("edit.undo", object());
+
     // A split at an interior playhead, so `rightClipId` is observed.
     services::Json split = object();
     split.set("clipId", firstClip);
     split.set("playheadNs", 1 * kSecond);
     const services::Json splitResult = observer.run("timeline.split_clip", split);
     const std::string rightOfSplit = splitResult.stringOr("rightClipId");
+
+    services::Json roll = object();
+    roll.set("leftClipId", firstClip);
+    roll.set("rightClipId", rightOfSplit);
+    roll.set("boundaryNs", kSecond + kSecond / 4);
+    roll.set("leftSourceDurationNs", 4 * kSecond);
+    observer.run("timeline.roll_edit", roll);
+    observer.run("edit.undo", object());
 
     // Ripple editing and gap management (task 8; Requirement 5), exercised on the
     // split's own right-hand piece so nothing `secondClip` is used for downstream
@@ -684,6 +700,12 @@ private:
 
     observer.run("timeline.remove_caption_cue", with("clipId", services::Json(captionCueId)));
 
+    services::Json importCaptions = object();
+    importCaptions.set("trackId", captionTrackId);
+    importCaptions.set("format", std::string{"webvtt"});
+    importCaptions.set("content", std::string{"WEBVTT\n\n00:00.000 --> 00:01.000\nHello"});
+    observer.run("timeline.import_captions", importCaptions);
+
     // Still-frame capture (usable-editor tasks.md task 14; no dedicated
     // Requirement).
     services::Json captureFrame = object();
@@ -785,7 +807,9 @@ inline const CheckRun& checkRun() {
             {"generation.generate",
              {"src/app/ApplicationCompositionHooks.cpp", "makeGenerateHook("}},
             {"timeline.capture_frame",
-             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureFrameHook("}}};
+             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureFrameHook("}},
+            {"timeline.capture_contact_sheet",
+             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureContactSheetHook("}}};
         for (const auto& [toolName, where] : hookOwned) {
             const testsupport::FunctionFieldScan scan = testsupport::scanJsonSetFields(
                 testsupport::readWholeFile(sourcePath(where.first)), where.second);

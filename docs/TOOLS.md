@@ -117,8 +117,8 @@ Each `tracks` entry: `id` (string), `kind` (`"video"` or `"audio"`), `muted` (bo
 (bool), `clips` (array).
 
 Each `clips` entry: `id`, `assetId`, `sourcePath` (strings), `timelineStartNs`, `sourceInNs`,
-`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `effects` and `keyframes`
-(arrays), and `transitionIn` (object or JSON `null`).
+`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `blendMode` (string),
+`effects` and `keyframes` (arrays), and `transitionIn` (object or JSON `null`).
 
 Each `effects` entry: `id` (string), `type` (string), `parameters` (object of name → number).
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).
@@ -383,7 +383,7 @@ Result: `clipId` (string), `timelineStartNs` (integer), *(command result)*.
 
 ## `timeline.set_clip_properties`
 
-Change a clip's opacity or audio gain after it has been created.
+Change a clip's properties, including opacity, gain, and blend mode.
 
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
@@ -399,11 +399,16 @@ Change a clip's opacity or audio gain after it has been created.
 | `fadeInNs` | integer | no | >= 0; ramp up over this long at the clip's leading edge |
 | `fadeOutNs` | integer | no | >= 0; ramp down over this long at the trailing edge |
 | `speed` | number | no | 0.01 .. 100.0; playback rate, 2.0 plays twice as fast |
+| `blendMode` | string | no | `normal`, `multiply`, `screen`, `overlay`, `add`, `difference` |
 
-Result: `clipId` (string), `opacity` (number), `gain` (number), *(command result)*.
+Result: `clipId` (string), `opacity` (number), `gain` (number), `blendMode` (string), *(command result)*.
 
 An absent argument leaves that property unchanged, and a call naming none is an accepted
-no-op. `opacity` and `gain` appear in the result only when they were given.
+no-op. `opacity`, `gain`, and `blendMode` appear in the result only when they were given.
+
+The default `normal` mode uses standard clip opacity. The other modes combine the clip's color
+with the composite below it, where their coverage overlaps. Clip opacity and fades still control
+how much of the result is visible. Saving a non-normal mode uses project schema 1.10.
 
 **Placement.** A clip's default placement fits it to the canvas preserving aspect ratio and
 centres it, which is what `centerX` 0.5, `centerY` 0.5, `scale` 1.0 mean. `scale` multiplies
@@ -509,6 +514,35 @@ Trim a clip's start or end edge to a new source boundary.
 
 Result: `clipId` (string), *(command result)*.
 
+## `timeline.slip_clip`
+
+Shift a media clip's in-point and out-point by the same amount. The position and duration on the
+timeline stay fixed. A request outside the source range fails without editing the clip.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `clipId` | string *uuid* | **yes** | media clip to slip |
+| `deltaNs` | integer | **yes** | signed shift in source nanoseconds |
+| `sourceDurationNs` | integer | **yes** | full source duration, ≥ 1 nanosecond |
+
+Result: `clipId` (string), *(command result)*.
+
+## `timeline.roll_edit`
+
+Move the cut between two consecutive media clips on the same track. The left clip's start and the
+right clip's end stay fixed. The cut must have no gap or transition. The new cut must leave each
+clip at least one timeline frame, fit the available source handles, and map exactly at both clips'
+playback speeds.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `leftClipId` | string *uuid* | **yes** | clip before the cut |
+| `rightClipId` | string *uuid* | **yes** | clip after the cut |
+| `boundaryNs` | integer | **yes** | new cut position on the timeline, ≥ 0 |
+| `leftSourceDurationNs` | integer | **yes** | full duration of the left clip's source, ≥ 1 nanosecond |
+
+Result: `leftClipId` (string), `rightClipId` (string), *(command result)*.
+
 ## `timeline.split_clip`
 
 Split a clip at an interior playhead into two contiguous clips.
@@ -595,7 +629,7 @@ Append an effect to a clip's effect chain.
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
-| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `custom` |
+| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `corner_pin`, `custom` |
 | `parameters` | object | no | named numeric effect parameters; non-numeric members are ignored |
 
 An unknown `type` is rejected rather than silently becoming `custom`.
@@ -607,6 +641,9 @@ Result: `effectId` (string), *(command result)*.
 Each effect type reads a fixed set of numeric parameters. **A name the effect does not read is
 silently ignored** — there is no error — so a misspelled or invented parameter renders as if it
 had never been passed. The defaults below are what an absent parameter falls back to.
+
+Built-in effects also accept `mix` in the range 0–1 (default 1). Set it to 0 to bypass the effect.
+Intermediate levels blend the input and processed RGBA layer.
 
 | Type | Parameter | Default | Meaning |
 |---|---|---|---|
@@ -639,10 +676,17 @@ had never been passed. The defaults below are what an absent parameter falls bac
 | | `tolerance` | 0.1 | Fully transparent radius around the key chroma, clamped to 0–1. |
 | | `softness` | 0.1 | Width of the transition from transparent to original alpha, clamped to 0–1. |
 | | `spill` | 0.0 | Suppression of the dominant key color channel on soft edges, clamped to 0–1. |
+| `corner_pin` | `topLeftX` `topLeftY` | 0.0, 0.0 | Upper-left corner of the projected layer. Coordinates are normalized within the layer before timeline placement. |
+| | `topRightX` `topRightY` | 1.0, 0.0 | Upper-right corner. |
+| | `bottomRightX` `bottomRightY` | 1.0, 1.0 | Lower-right corner. |
+| | `bottomLeftX` `bottomLeftY` | 0.0, 1.0 | Lower-left corner. The area outside the quadrilateral is transparent. |
 | `custom` | *(any)* | | Carries parameters for a kernel this build does not implement. |
 
 There is no `temperature`, `tint`, `scale`, `rotation` or `opacity` among these. Clip opacity is
 a property of the clip, set by `timeline.add_clip` or `timeline.set_clip_properties`.
+
+`corner_pin` expects four convex corners in clockwise order. The effect passes the layer
+through at its original shape when the corners cross or collapse.
 
 #### `denoise` is not `blur`
 
@@ -934,6 +978,22 @@ on a `TrackKind::Caption` track (create one with `timeline.add_track` and `kind:
 
 Result: `clipId` (string), *(command result)*.
 
+## `timeline.import_captions`
+
+Import up to 512 cues onto an existing caption track in one undoable edit. Palmier preserves
+millisecond timing and line breaks. Cue identifiers, positioning settings and document-level style
+blocks are skipped. Inline markup remains literal caption text. If any cue overlaps another cue
+on the destination track, the entire import is rejected.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `trackId` | string *uuid* | **yes** | Existing caption track |
+| `format` | string | **yes** | `srt` or `webvtt` |
+| `content` | string | **yes** | UTF-8 document text, up to 128 KiB |
+| `offsetNs` | integer | no | Non-negative offset added to every cue time, defaults to 0 |
+
+Result: `count` (integer), `clipIds` (array, in document order).
+
 ## `timeline.set_caption_text`
 
 Change a caption cue's displayed text.
@@ -1103,6 +1163,26 @@ limit. Each call inspects one position.
 | `revision` (integer) | Present only in image mode. Project revision rendered for the preview. |
 | `width` (integer) | Present only in image mode. Encoded preview width in pixels. |
 | `height` (integer) | Present only in image mode. Encoded preview height in pixels. |
+
+## `timeline.capture_contact_sheet`
+
+Render frames from one project revision and return a two-column PNG contact sheet as an MCP image.
+The tiles follow request order from left to right, then top to bottom. Each tile preserves the canvas
+aspect ratio. The sheet fits within a 640-pixel longest edge and a 512 KiB PNG.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–6 non-negative integer timeline positions in nanoseconds |
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the contact sheet |
+| `width` | integer | Encoded sheet width in pixels |
+| `height` | integer | Encoded sheet height in pixels |
+| `tiles` | array | One entry per requested position, in request order |
+
+Each tile contains `positionNs`, `x`, `y`, `width`, and `height`. Tile coordinates are measured in
+encoded image pixels from the top-left corner of the PNG.
 
 ## `timeline.export`
 

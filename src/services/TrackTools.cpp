@@ -28,7 +28,7 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
         kCloseGap,           kAddEffect,        kRemoveEffect,  kReorderEffects,
         kSetEffectParameter, kEditCurvePoint,   kAddTransition, kAddTextClip,
         kSetTextContent,     kSetTextStyle,     kAddCaptionCue, kSetCaptionText,
-        kRetimeCaptionCue,   kRemoveCaptionCue,
+        kRetimeCaptionCue,   kRemoveCaptionCue, kSlipClip,      kRollEdit,
     };
     ToolRegistry editTools;
     for (const char* editName : batchable) {
