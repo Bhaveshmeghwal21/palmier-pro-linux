@@ -22,13 +22,10 @@ namespace {
 SchemaVersion versionForSave(const Project& project) {
     constexpr SchemaVersion kBlendModeVersion{1, 10};
     if (project.version.major == kBlendModeVersion.major && project.version < kBlendModeVersion &&
-        std::ranges::any_of(
-            project.tracks,
-            [](const Track& track) {
-                return std::ranges::any_of(track.clips, [](const Clip& clip) {
-                    return clip.blendMode != BlendMode::Normal;
-                });
-            })) {
+        std::ranges::any_of(project.tracks, [](const Track& track) {
+            return std::ranges::any_of(
+                track.clips, [](const Clip& clip) { return clip.blendMode != BlendMode::Normal; });
+        })) {
         return kBlendModeVersion;
     }
     return project.version;
