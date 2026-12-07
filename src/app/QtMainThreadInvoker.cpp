@@ -74,9 +74,7 @@ struct QtMainThreadInvoker::State {
 QtMainThreadInvoker::QtMainThreadInvoker(QObject& receiver)
     : state_(std::make_shared<State>(receiver)) {}
 
-QtMainThreadInvoker::~QtMainThreadInvoker() {
-    close();
-}
+QtMainThreadInvoker::~QtMainThreadInvoker() { close(); }
 
 services::MainThreadInvoker QtMainThreadInvoker::asInvoker() const {
     return [state = state_](Work work, std::chrono::milliseconds budget) -> Outcome {
@@ -106,9 +104,8 @@ services::MainThreadInvoker QtMainThreadInvoker::asInvoker() const {
             return Error(ErrorCode::Internal, "Could not queue MCP tool work on the Qt thread");
         }
 
-        if (!state->changed.wait_until(lock, deadline, [&] {
-                return call->started || state->receiver == nullptr;
-            })) {
+        if (!state->changed.wait_until(
+                lock, deadline, [&] { return call->started || state->receiver == nullptr; })) {
             return queueDeadlineExpired();
         }
         if (!call->started) {

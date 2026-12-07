@@ -65,10 +65,12 @@ TEST_F(QtMainThreadInvokerTest, ExpiredQueuedWorkCannotRunLater) {
     const auto invoke = dispatcher.asInvoker();
     bool ran = false;
     auto worker = std::async(std::launch::async, [&] {
-        return invoke([&] {
-            ran = true;
-            return Json{};
-        }, 5ms);
+        return invoke(
+            [&] {
+                ran = true;
+                return Json{};
+            },
+            5ms);
     });
     const auto result = worker.get();
     ASSERT_TRUE(result.isError());
