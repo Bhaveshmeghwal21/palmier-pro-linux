@@ -109,6 +109,10 @@ public:
     /// publishes one change and one undo entry. Failure publishes neither.
     [[nodiscard]] CommandResult applyBatch(const std::function<Result<void>()>& edits);
 
+    /// Run a caller's final check before committing a batch. The returned handle
+    /// restores the previous check when the caller's operation ends.
+    [[nodiscard]] Subscription guardBatchCommit(std::function<Result<void>()> check);
+
     /// Revert the most recently applied command (Requirement 2.9). Empty history
     /// is a no-op with an indication (Requirement 2.10). On a real change a
     /// ChangeSet with origin Undo is emitted.
@@ -177,6 +181,7 @@ private:
     UndoRedoStack                    undoStack_;
     std::shared_ptr<ObserverRegistry> observers_;
     std::vector<std::unique_ptr<EditCommand>>* batchCommands_ = nullptr;
+    std::function<Result<void>()> batchCommitCheck_;
 };
 
 // --- Free functions (shared with commands, persistence, and tests) ---------

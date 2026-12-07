@@ -310,6 +310,9 @@ CommandResult TimelineEngine::applyBatch(const std::function<Result<void>()>& ed
     Result<void> result;
     try {
         result = edits();
+        if (result.isOk() && !commands.empty() && batchCommitCheck_) {
+            result = batchCommitCheck_();
+        }
     } catch (...) {
         batchCommands_ = nullptr;
         project_ = std::move(before);
@@ -329,6 +332,14 @@ CommandResult TimelineEngine::applyBatch(const std::function<Result<void>()>& ed
     undoStack_.record(std::move(batch));
     notifyObservers(buildChangeSet(before, project_, ChangeOrigin::Apply, description));
     return CommandResult::applied(description);
+}
+
+Subscription TimelineEngine::guardBatchCommit(std::function<Result<void>()> check) {
+    auto previous = std::exchange(batchCommitCheck_, std::move(check));
+    return Subscription([this, lifetime = std::weak_ptr<ObserverRegistry>(observers_),
+                         previous = std::move(previous)]() mutable {
+        if (!lifetime.expired()) batchCommitCheck_ = std::move(previous);
+    });
 }
 
 CommandResult TimelineEngine::undo() {

@@ -61,6 +61,27 @@ TEST_F(SubtitleImportTools, ImportsWebVttCueIdentifiersAndTimingSettings) {
     EXPECT_EQ(cue.timelineStart.nanoseconds(), 3'125'000'000);
     EXPECT_EQ(cue.timelineEnd().nanoseconds(), 4'500'000'000);
     EXPECT_EQ(cue.captionText, "Hello");
+
+    const auto timeline = tools.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(timeline.isOk());
+    const auto& tracks = timeline.value().find("tracks")->asArray();
+    const auto& clips = tracks.front().find("clips")->asArray();
+    ASSERT_EQ(clips.size(), 1u);
+    EXPECT_EQ(clips.front().stringOr("captionText"), "Hello");
+}
+
+TEST_F(SubtitleImportTools, KeepsTimedCuesWithStyleAndRegionIdentifiers) {
+    const auto imported =
+        tools.invoke("timeline.import_captions",
+                     arguments("webvtt", "WEBVTT\n\nSTYLE\n::cue { color: red }\n\n"
+                                         "STYLE intro\n00:00.000 --> 00:01.000\nFirst\n\n"
+                                         "REGION\n00:01.000 --> 00:02.000\nSecond"));
+    ASSERT_TRUE(imported.isOk()) << imported.error().message();
+    const auto snapshot = session.engine().snapshot();
+    const auto& cues = snapshot.tracks.front().clips;
+    ASSERT_EQ(cues.size(), 2u);
+    EXPECT_EQ(cues[0].captionText, "First");
+    EXPECT_EQ(cues[1].captionText, "Second");
 }
 
 TEST_F(SubtitleImportTools, RefusesOverlapsAndMalformedTimesWithoutPartialEdits) {

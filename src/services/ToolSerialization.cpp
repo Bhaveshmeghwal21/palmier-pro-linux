@@ -75,7 +75,30 @@ Json serializeClip(const Clip& clip) {
     out.set("durationNs", static_cast<std::int64_t>(clip.duration().nanoseconds()));
     out.set("opacity", clip.opacity);
     out.set("gain", clip.gain);
+    out.set("fadeInNs", clip.fadeIn.nanoseconds());
+    out.set("fadeOutNs", clip.fadeOut.nanoseconds());
+    out.set("speed", clip.speed);
     out.set("blendMode", blendModeName(clip.blendMode));
+    out.set("transform", Json::object({{"centerX", clip.transform.centerX},
+                                       {"centerY", clip.transform.centerY},
+                                       {"scale", clip.transform.scale},
+                                       {"rotationDegrees", clip.transform.rotationDegrees},
+                                       {"flipHorizontal", clip.transform.flipHorizontal},
+                                       {"flipVertical", clip.transform.flipVertical}}));
+    if (clip.captionText) out.set("captionText", *clip.captionText);
+    if (clip.textStyle) {
+        const TextStyle& style = *clip.textStyle;
+        out.set("textStyle", Json::object({{"content", style.content},
+                                           {"fontFamily", style.fontFamily},
+                                           {"pointSize", style.pointSize},
+                                           {"colorR", style.colorR},
+                                           {"colorG", style.colorG},
+                                           {"colorB", style.colorB},
+                                           {"colorA", style.colorA},
+                                           {"alignment", toStringView(style.alignment)},
+                                           {"x", style.x},
+                                           {"y", style.y}}));
+    }
 
     Json effects = Json::array();
     for (const Effect& e : clip.effects) effects.push_back(serializeEffect(e));

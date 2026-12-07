@@ -117,8 +117,10 @@ Each `tracks` entry: `id` (string), `kind` (`"video"` or `"audio"`), `muted` (bo
 (bool), `clips` (array).
 
 Each `clips` entry: `id`, `assetId`, `sourcePath` (strings), `timelineStartNs`, `sourceInNs`,
-`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `blendMode` (string),
-`effects` and `keyframes` (arrays), and `transitionIn` (object or JSON `null`).
+`sourceOutNs`, `durationNs`, `fadeInNs`, `fadeOutNs` (integers), `opacity`, `gain`, `speed`
+(numbers), `blendMode` (string), `transform` (object), `effects` and `keyframes` (arrays), and
+`transitionIn` (object or JSON `null`). A caption cue carries `captionText`. A title carries
+`textStyle` with its text, font, color, alignment and position.
 
 Each `effects` entry: `id` (string), `type` (string), `parameters` (object of name → number).
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).

@@ -79,6 +79,20 @@ TEST(AgentEditBatch, CommitsOnceAndOneUndoRevertsAllEdits) {
     const auto retry = registry.invoke("edit.apply_batch", request);
     ASSERT_TRUE(retry.isOk());
     EXPECT_EQ(retry.value(), applied.value());
+    Json reorderedEdit = Json::object();
+    reorderedEdit.set("arguments", track);
+    reorderedEdit.set("name", "timeline.add_track");
+    Json reordered = Json::object();
+    reordered.set("requestId", request.stringOr("requestId"));
+    reordered.set("edits", Json::array({reorderedEdit, reorderedEdit}));
+    reordered.set("expectedRevision", before.value().intOr("revision"));
+    const auto reorderedRetry = registry.invoke("edit.apply_batch", reordered);
+    ASSERT_TRUE(reorderedRetry.isOk());
+    EXPECT_EQ(reorderedRetry.value(), applied.value());
+    Json differentTrack = Json::object({{"kind", "audio"}});
+    reordered.set("edits",
+                  Json::array({reorderedEdit, batchEdit("timeline.add_track", differentTrack)}));
+    EXPECT_TRUE(registry.invoke("edit.apply_batch", reordered).isError());
     EXPECT_EQ(session.engine().snapshot().tracks.size(), 2u);
     EXPECT_EQ(session.engine().undoDepth(), 1u);
     EXPECT_TRUE(session.engine().undo().changed());

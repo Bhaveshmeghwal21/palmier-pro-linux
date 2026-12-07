@@ -120,26 +120,36 @@ Result<Json> McpToolExecutor::executeTool(std::string_view name, const Json& inp
 
     // Run the tool, measuring elapsed time on the (injectable) monotonic clock.
     const std::chrono::steady_clock::time_point start = clock_();
-    Result<Json> result = registry_->invoke(name, input);
-    const std::chrono::steady_clock::time_point finish = clock_();
+    const auto elapsedSinceStart = [&] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(clock_() - start);
+    };
+    const auto timeoutError = [&](std::chrono::milliseconds elapsed) {
+        return makeError(ErrorCode::Timeout, "tool '" + std::string(name) +
+                                                 "' execution timed out after " +
+                                                 std::to_string(elapsed.count()) + " ms (budget " +
+                                                 std::to_string(budget_.count()) + " ms)");
+    };
+    bool passedCommitCheck = false;
+    Subscription commitCheck = engine.guardBatchCommit([&]() -> Result<void> {
+        const auto elapsed = elapsedSinceStart();
+        if (elapsed > budget_) return timeoutError(elapsed);
+        passedCommitCheck = true;
+        return ok();
+    });
 
+    Result<Json> result = registry_->invoke(name, input);
+    const auto elapsed = elapsedSinceStart();
+    commitCheck.reset();
     // Stop observing before any rollback so undo() emissions are not counted.
     observing.reset();
 
-    const auto elapsed =
-        std::chrono::duration_cast<std::chrono::milliseconds>(finish - start);
-
     // 7.7 — overran the time budget: abort, roll back, return a timeout error.
-    // Checked before the success/failure branches so a result that arrived too
-    // late is discarded rather than returned.
-    if (elapsed > budget_) {
+    // A batch checks the deadline before altering history. Time spent delivering
+    // a committed batch's notifications cannot make it safe to undo afterward.
+    if (elapsed > budget_ && !passedCommitCheck) {
         rollback(appliedCount);
         record(false, elapsed);
-        return err<Json>(makeError(
-            ErrorCode::Timeout,
-            "tool '" + std::string(name) + "' execution timed out after " +
-                std::to_string(elapsed.count()) + " ms (budget " +
-                std::to_string(budget_.count()) + " ms)"));
+        return err<Json>(timeoutError(elapsed));
     }
 
     // 7.6 — the tool's execution failed: roll back any commands it applied and

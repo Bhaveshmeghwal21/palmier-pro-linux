@@ -106,15 +106,18 @@ Result<std::vector<SubtitleCue>> parseSubtitles(std::string_view content, bool w
         const std::size_t first = cursor;
         while (cursor < lines.size() && !trim(lines[cursor]).empty()) ++cursor;
         const auto blockType = firstWord(trim(lines[first]));
-        if (webvtt && (blockType == "NOTE" || blockType == "STYLE" || blockType == "REGION")) {
+        std::size_t timingLine = first;
+        if (lines[timingLine].find("-->") == std::string_view::npos) ++timingLine;
+        const bool timedCue =
+            timingLine < cursor && lines[timingLine].find("-->") != std::string_view::npos;
+        if (webvtt && (blockType == "NOTE" ||
+                       (!timedCue && (blockType == "STYLE" || blockType == "REGION")))) {
             continue;
         }
         const auto cueError = [first](std::string detail) {
             return invalidArgument("subtitle document at line " + std::to_string(first + 1) + ": " +
                                    detail);
         };
-        std::size_t timingLine = first;
-        if (lines[timingLine].find("-->") == std::string_view::npos) ++timingLine;
         if (timingLine + 1 >= cursor) return cueError("expected cue timing and text");
 
         const auto timing = lines[timingLine];

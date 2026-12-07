@@ -88,6 +88,8 @@ def check_sample_edit(path: Path) -> None:
         or clips[0]["timelineStartNs"] != 0
         or clips[0]["sourceInNs"] != 2 * second
         or clips[0]["sourceOutNs"] != 6 * second
+        or clips[0]["fadeInNs"] != second // 2
+        or clips[0]["fadeOutNs"] != second // 2
         or timeline["durationNs"] != 4 * second
     ):
         raise RuntimeError(f"Expected one four-second clip at timeline zero: {timeline}")

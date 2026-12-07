@@ -13,7 +13,26 @@
 
 #include "services/ToolRegistryInternal.hpp"
 
+#include <algorithm>
+
 namespace palmier::services::detail {
+namespace {
+
+bool equivalentJson(const Json& left, const Json& right) {
+    if (left.isObject() && right.isObject()) {
+        if (left.asObject().size() != right.asObject().size()) return false;
+        return std::ranges::all_of(left.asObject(), [&right](const Json::Member& field) {
+            const Json* value = right.find(field.first);
+            return value != nullptr && equivalentJson(field.second, *value);
+        });
+    }
+    if (left.isArray() && right.isArray()) {
+        return std::ranges::equal(left.asArray(), right.asArray(), equivalentJson);
+    }
+    return left == right;
+}
+
+}  // namespace
 
 Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
     constexpr char name[] = "edit.apply_batch";
@@ -64,7 +83,7 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
         if (!requestId.empty() && receipt.has_value() &&
             receipt->input.stringOr("requestId") == requestId &&
             receipt->revision == session->revision()) {
-            if (receipt->input != input) {
+            if (!equivalentJson(receipt->input, input)) {
                 return err<Json>(failedPrecondition("requestId already used with different edits"));
             }
             return receipt->output;

@@ -272,6 +272,13 @@ public:
             out.set("outputPath", in.stringOr("outputPath"));
             return out;
         };
+        hooks.captureContactSheet = [](const services::Json&) -> Result<services::Json> {
+            using services::Json;
+            return Json::object({{"revision", std::int64_t{0}},
+                                 {"width", std::int64_t{320}},
+                                 {"height", std::int64_t{180}},
+                                 {"tiles", Json::array()}});
+        };
         registry_ = services::buildDefaultToolRegistry(session_, std::move(hooks));
     }
 
@@ -712,6 +719,8 @@ private:
     captureFrame.set("outputPath", (scratchDirectory / "documentation-check-frame.png").string());
     captureFrame.set("positionNs", static_cast<std::int64_t>(0));
     observer.run("timeline.capture_frame", captureFrame);
+    observer.run("timeline.capture_contact_sheet",
+                 with("positionsNs", services::Json::array({std::int64_t{0}, kSecond})));
 
     observer.run("timeline.delete_clip", with("clipId", services::Json(secondClip)));
     observer.run("edit.undo", object());
