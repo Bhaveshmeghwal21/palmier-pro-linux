@@ -836,8 +836,7 @@ The most recent entry at a duplicate time wins. Before the first point and after
 the closest value holds. Clearing the track restores the effect's static parameter or default.
 Project files that use effect parameter tracks require schema 1.11.
 
-Result: `clipId` (string), `effectId` (string), `parameter` (string), `keyframeCount` (integer),
-*(command result)*.
+Result: `clipId` (string), `effectId` (string), `parameter` (string), `keyframeCount` (integer), *(command result)*.
 
 ## `timeline.edit_curve_point`
 

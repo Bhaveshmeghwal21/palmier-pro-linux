@@ -176,13 +176,17 @@ TEST_F(PointTrackingTool, ValidatesBoundsAndOrderingBeforeRendering) {
     const auto repeated = Json::parse(R"({"positionsNs":[1,1],"x":20,"y":24})");
     const auto fractional = Json::parse(R"({"positionsNs":[0,1.5],"x":20,"y":24})");
     const auto edge = Json::parse(R"({"positionsNs":[0,1],"x":1,"y":24,"patchRadius":2})");
-    const auto oversize = Json::parse(R"({"positionsNs":[0,1],"x":20,"y":24,"searchRadius":49})");
-    for (const Result<Json>* args : {&descending, &repeated, &fractional, &edge, &oversize}) {
+    for (const Result<Json>* args : {&descending, &repeated, &fractional, &edge}) {
         ASSERT_TRUE(args->isOk());
         const auto result = invoke(args->value());
         ASSERT_TRUE(result.isError());
         EXPECT_EQ(result.error().code(), ErrorCode::InvalidArgument);
     }
+    const auto oversize = Json::parse(R"({"positionsNs":[0,1],"x":20,"y":24,"searchRadius":49})");
+    ASSERT_TRUE(oversize.isOk());
+    const auto outOfRange = invoke(oversize.value());
+    ASSERT_TRUE(outOfRange.isError());
+    EXPECT_EQ(outOfRange.error().code(), ErrorCode::OutOfRange);
 }
 
 TEST_F(PointTrackingTool, ReportsAnUnusableSeedAndPropagatesRenderErrors) {
