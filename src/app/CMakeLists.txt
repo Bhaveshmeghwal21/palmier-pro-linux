@@ -50,9 +50,13 @@ if(PALMIER_WERROR)
 endif()
 
 # ---------------------------------------------------------------------------
-# 2. Qt 6 editor executable — built only when the UI is enabled and Qt is found.
+# 2. Qt 6 editor and its MCP dispatcher — built only with Qt Widgets.
 # ---------------------------------------------------------------------------
 if(PALMIER_BUILD_UI AND TARGET Qt6::Widgets)
+    add_library(palmier_app_qt_dispatch STATIC QtMainThreadInvoker.cpp)
+    add_library(Palmier::app_qt_dispatch ALIAS palmier_app_qt_dispatch)
+    target_link_libraries(palmier_app_qt_dispatch PUBLIC Palmier::services Qt6::Core)
+
     add_executable(palmier-pro
         main.cpp)
 
@@ -60,6 +64,7 @@ if(PALMIER_BUILD_UI AND TARGET Qt6::Widgets)
 
     target_link_libraries(palmier-pro PRIVATE
         Palmier::app_platform
+        Palmier::app_qt_dispatch
         Palmier::ui_shell
         Palmier::core
         Qt6::Core
@@ -70,6 +75,8 @@ if(PALMIER_BUILD_UI AND TARGET Qt6::Widgets)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     if(PALMIER_WERROR)
+        target_compile_options(palmier_app_qt_dispatch PRIVATE
+            $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>)
         target_compile_options(palmier-pro PRIVATE
             $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>)
     endif()
@@ -103,8 +110,8 @@ endif()
 #
 # The wiring is deliberately Qt-free so it builds and is unit-tested on hosts
 # without Qt/FFmpeg/Vulkan/shaderc/lcms2/libsecret (the vendor paths degrade to
-# software/stub behind the project's guard macros). Only main.cpp keeps the thin
-# Qt entry glue (behind PALMIER_HAVE_QT). Declared with a UNIQUE target name and
+# software/stub behind the project's guard macros). The Qt entry glue and MCP
+# dispatcher live in the Qt targets above. Declared with a UNIQUE target name and
 # APPENDED here so the palmier_app_platform and palmier-pro targets defined above
 # are preserved verbatim.
 #

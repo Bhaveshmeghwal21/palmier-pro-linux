@@ -54,6 +54,12 @@ std::string_view effectTypeName(EffectType type) {
             return "denoise";
         case EffectType::SecondaryGrade:
             return "secondary_grade";
+        case EffectType::ChromaKey:
+            return "chroma_key";
+        case EffectType::CornerPin:
+            return "corner_pin";
+        case EffectType::ShapeMask:
+            return "shape_mask";
         case EffectType::Custom:
             return "custom";
     }
@@ -68,8 +74,9 @@ std::string_view effectTypeName(EffectType type) {
 /// `denoise` category and the secondary-grading half of the `color` category.
 const std::vector<std::string>& effectTypeValues() {
     static const std::vector<std::string> values = {
-        "brightness", "contrast", "blur",    "crop_transform",  "color_grade", "invert_colors",
-        "tone_curve", "lut",      "denoise", "secondary_grade", "custom"};
+        "brightness",    "contrast",   "blur",       "crop_transform", "color_grade",
+        "invert_colors", "tone_curve", "lut",        "denoise",        "secondary_grade",
+        "chroma_key",    "corner_pin", "shape_mask", "custom"};
     return values;
 }
 
@@ -84,6 +91,9 @@ std::optional<EffectType> parseEffectType(std::string_view s) {
     if (s == "lut") return EffectType::Lut;
     if (s == "denoise") return EffectType::Denoise;
     if (s == "secondary_grade") return EffectType::SecondaryGrade;
+    if (s == "chroma_key") return EffectType::ChromaKey;
+    if (s == "corner_pin") return EffectType::CornerPin;
+    if (s == "shape_mask") return EffectType::ShapeMask;
     if (s == "custom") return EffectType::Custom;
     return std::nullopt;
 }

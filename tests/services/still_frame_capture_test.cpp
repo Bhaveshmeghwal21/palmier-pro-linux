@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <vector>
 
 #include "core/Duration.hpp"
@@ -144,6 +145,45 @@ TEST(CaptureFrame, TwoCapturesOfTheIdenticalPositionProduceByteIdenticalPixels) 
                     .isOk());
 
     EXPECT_EQ(first.pixels, second.pixels);
+}
+
+TEST(CaptureContactSheet, RendersRequestedPositionsInOrderAndMapsTilesToEncodedPixels) {
+    auto ctx = gpu::GpuContext::softwareFallback();
+    gpu::Compositor compositor(ctx);
+    compositor.setFrameProvider([](const Clip&, Duration at) -> Result<gpu::SourceFrame> {
+        const auto red = static_cast<std::uint8_t>(at.nanoseconds() / 20'000'000);
+        return gpu::SourceFrame::solid(4, 2, gpu::RgbaColor{red, 0, 0, 255});
+    });
+    Project project = makeProjectWithOneVideoClip();
+    project.canvas = Resolution{4, 2};
+    const std::array positions{Duration::fromSeconds(3), Duration::fromSeconds(1),
+                               Duration::fromSeconds(2)};
+    std::vector<std::uint8_t> pixels;
+    const FramePreviewEncoder encoder = [&](const std::uint8_t* rgba, std::uint32_t width,
+                                            std::uint32_t height) {
+        EXPECT_EQ(width, 16u);
+        EXPECT_EQ(height, 12u);
+        pixels.assign(rgba, rgba + static_cast<std::size_t>(width) * height * 4u);
+        return EncodedFramePreview{"png", width / 2, height / 2};
+    };
+
+    const auto captured = captureFrameContactSheet(compositor, project, positions, encoder);
+    ASSERT_TRUE(captured.isOk());
+    ASSERT_EQ(pixels.size(), 16u * 12u * 4u);
+    EXPECT_EQ(pixels[0], 150);
+    EXPECT_EQ(pixels[12 * 4], 50);
+    EXPECT_EQ(pixels[10 * 16 * 4], 100);
+    const auto& sheet = captured.value();
+    EXPECT_EQ(sheet.image.width, 8u);
+    EXPECT_EQ(sheet.image.height, 6u);
+    ASSERT_EQ(sheet.tiles.size(), 3u);
+    EXPECT_EQ(sheet.tiles[0].position, positions[0]);
+    EXPECT_EQ(sheet.tiles[1].position, positions[1]);
+    EXPECT_EQ(sheet.tiles[2].position, positions[2]);
+    EXPECT_EQ(sheet.tiles[0].width, 2u);
+    EXPECT_EQ(sheet.tiles[0].height, 1u);
+    EXPECT_EQ(sheet.tiles[1].x, 6u);
+    EXPECT_EQ(sheet.tiles[2].y, 5u);
 }
 
 }  // namespace

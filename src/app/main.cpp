@@ -47,6 +47,7 @@
 #include <QMessageBox>
 #include <QString>
 
+#include "app/QtMainThreadInvoker.hpp"
 #include "ui/MainWindow.hpp"
 #include "ui/QtImageEncoder.hpp"
 #include "ui/QtTextRasterizer.hpp"
@@ -210,7 +211,6 @@ int main(int argc, char** argv) {
     // host. It exists for the residual case an exception nonetheless escapes
     // construction, in which case the failure is reported and the editor shell
     // is never constructed or shown.
-    std::unique_ptr<ApplicationComposition> compositionPtr;
     // The text/caption rasterizer (usable-editor tasks 12/13; Requirements 9.5,
     // 10.3) is constructed here, BEFORE the composition root, so its function
     // can be handed to BOTH the export-local Compositor (via AppConfig's own
@@ -230,10 +230,16 @@ int main(int argc, char** argv) {
     // and it must outlive both composition and app.exec() below since
     // `timeline.capture_frame`'s hook is bound to it for the whole run.
     palmier::ui::QtImageEncoder imageEncoder;
+    std::unique_ptr<ApplicationComposition> compositionPtr;
+    // The dispatcher closes before the composition can join the MCP thread, even
+    // during unwinding. The application is its event receiver for the entire run.
+    palmier::app::QtMainThreadInvoker mcpDispatcher(app);
     AppConfig config = settings.config();
     config.exportOptions.textRasterizer = textRasterizer.asRasterizer();
     config.imageEncoder = imageEncoder.asEncoder();
+    config.framePreviewEncoder = palmier::ui::QtImageEncoder::previewEncoder();
     config.logTally = logTally;
+    config.mainThreadInvoker = mcpDispatcher.asInvoker();
     try {
         compositionPtr = std::make_unique<ApplicationComposition>(std::move(config));
     } catch (const palmier::app::ComponentConstructionError& ex) {
@@ -284,7 +290,8 @@ int main(int argc, char** argv) {
     window.show();
     const int exitCode = app.exec();
 
-    // Stop the MCP server on close (Requirement 7.9).
+    // Release calls waiting for Qt events before stopping and joining the server.
+    mcpDispatcher.close();
     composition.stop();
     return exitCode;
 #else

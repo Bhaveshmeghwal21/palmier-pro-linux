@@ -19,9 +19,11 @@
 #include <cstring>
 #include <utility>
 
+#include "core/EffectAnimation.hpp"
 #include "core/ToneCurve.hpp"
 #include "gpu/CubeLut.hpp"
 #include "gpu/LutCache.hpp"
+#include "gpu/SoftwareCompositeEffects.hpp"
 
 #include "core/Error.hpp"
 #include "gpu/GpuContext.hpp"
@@ -110,7 +112,26 @@ void sampleBox(const SourceFrame& src, double u0, double u1, double v0, double v
     for (int c = 0; c < 4; ++c) out[c] = acc[c] * inv;
 }
 
-/// Alpha-composite `src` "over" the RGBA8 `target` (tw x th) according to `placement`.
+[[nodiscard]] double blendChannel(BlendMode mode, double backdrop, double source) noexcept {
+    switch (mode) {
+        case BlendMode::Normal:
+            return source;
+        case BlendMode::Multiply:
+            return backdrop * source / 255.0;
+        case BlendMode::Screen:
+            return 255.0 - (255.0 - backdrop) * (255.0 - source) / 255.0;
+        case BlendMode::Overlay:
+            return backdrop < 127.5 ? 2.0 * backdrop * source / 255.0
+                                    : 255.0 - 2.0 * (255.0 - backdrop) * (255.0 - source) / 255.0;
+        case BlendMode::Add:
+            return std::min(255.0, backdrop + source);
+        case BlendMode::Difference:
+            return std::abs(backdrop - source);
+    }
+    return source;
+}
+
+/// Alpha-composite `src` over the RGBA8 `target` according to `placement` and `mode`.
 ///
 /// The source is fitted to the canvas preserving its aspect ratio and centred, so a source of
 /// any resolution contributes its whole image rather than the top-left crop the previous
@@ -121,7 +142,7 @@ void sampleBox(const SourceFrame& src, double u0, double u1, double v0, double v
 /// When the source already matches the canvas the fit is the identity and the bilinear sample
 /// lands exactly on integer coordinates, so the result is bit-identical to a 1:1 blit.
 void blendOver(std::uint8_t* target, std::uint32_t tw, std::uint32_t th, const SourceFrame& src,
-               const LayerPlacement& placement) noexcept {
+               const LayerPlacement& placement, BlendMode mode) noexcept {
     const double op = std::clamp(placement.opacity, 0.0, 1.0);
     const double reveal = std::clamp(placement.reveal, 0.0, 1.0);
     if (op <= 0.0 || reveal <= 0.0) return;  // contributes nothing to this frame
@@ -183,8 +204,19 @@ void blendOver(std::uint8_t* target, std::uint32_t tw, std::uint32_t th, const S
             const double da = static_cast<double>(target[d + 3]) / 255.0;
             const double inv = 1.0 - sa;
 
-            for (int ch = 0; ch < 3; ++ch) {
-                target[d + ch] = toByte(c[ch] * sa + static_cast<double>(target[d + ch]) * inv);
+            if (mode == BlendMode::Normal) {
+                for (int ch = 0; ch < 3; ++ch) {
+                    target[d + ch] = toByte(c[ch] * sa + static_cast<double>(target[d + ch]) * inv);
+                }
+            } else if (sa > 0.0) {
+                for (int ch = 0; ch < 3; ++ch) {
+                    // Recover straight backdrop color from the accumulated canvas. The blend
+                    // only applies to the part of the source that overlaps backdrop coverage.
+                    const double backdrop = da > 0.0 ? std::min(255.0, target[d + ch] / da) : 0.0;
+                    const double mixed = blendChannel(mode, backdrop, c[ch]);
+                    const double source = c[ch] * (1.0 - da) + mixed * da;
+                    target[d + ch] = toByte(source * sa + backdrop * da * inv);
+                }
             }
             target[d + 3] = toByte((sa + da * inv) * 255.0);
         }
@@ -616,14 +648,8 @@ void applySecondaryGrade(std::uint8_t* rgba, std::size_t pixels,
     return style;
 }
 
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Default software effect application (P5 reference).
-// ---------------------------------------------------------------------------
-void applyEffectSoftware(const Effect& effect, std::uint8_t* rgba, std::uint32_t width,
-                         std::uint32_t height) noexcept {
-    if (rgba == nullptr || width == 0 || height == 0) return;
+void applyFullEffect(const Effect& effect, std::uint8_t* rgba, std::uint32_t width,
+                     std::uint32_t height) noexcept {
     const std::size_t pixels = static_cast<std::size_t>(width) * height;
 
     switch (effect.type) {
@@ -678,10 +704,54 @@ void applyEffectSoftware(const Effect& effect, std::uint8_t* rgba, std::uint32_t
             // selecting nothing.
             applySecondaryGrade(rgba, pixels, secondaryGradeValues(effect));
             break;
+        case EffectType::ChromaKey:
+            detail::applyChromaKey(rgba, pixels, chromaKeyValues(effect));
+            break;
+        case EffectType::CornerPin:
+            detail::applyCornerPin(effect, rgba, width, height);
+            break;
+        case EffectType::ShapeMask:
+            detail::applyShapeMask(rgba, width, height, shapeMaskValues(effect.parameters));
+            break;
         case EffectType::Custom:
             // A Custom effect's behavior comes entirely from a caller-registered
             // kernel/hook; there is no built-in reference transform for it.
             break;
+    }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Default software effect application (P5 reference).
+// ---------------------------------------------------------------------------
+void applyEffectSoftware(const Effect& effect, std::uint8_t* rgba, std::uint32_t width,
+                         std::uint32_t height) noexcept {
+    if (rgba == nullptr || width == 0 || height == 0) return;
+    const double mix = paramOr(effect, "mix", 1.0);
+    if (mix >= 1.0 || !std::isfinite(mix)) {
+        applyFullEffect(effect, rgba, width, height);
+        return;
+    }
+    if (mix <= 0.0) return;
+
+    const std::size_t bytes = static_cast<std::size_t>(width) * height * 4;
+    const std::vector<std::uint8_t> original(rgba, rgba + bytes);
+    applyFullEffect(effect, rgba, width, height);
+    for (std::size_t i = 0; i < bytes; i += 4) {
+        // Interpolate in premultiplied alpha space. Transparent corners and
+        // keyed pixels must not introduce color into the mixed layer.
+        const double originalAlpha = original[i + 3] * (1.0 - mix);
+        const double effectAlpha = rgba[i + 3] * mix;
+        const double alpha = originalAlpha + effectAlpha;
+        if (alpha > 0.0) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                const auto offset = i + channel;
+                rgba[offset] =
+                    toByte((original[offset] * originalAlpha + rgba[offset] * effectAlpha) / alpha);
+            }
+        }
+        rgba[i + 3] = toByte(alpha);
     }
 }
 
@@ -893,13 +963,18 @@ Result<RenderedFrame> Compositor::renderAt(const Project& project, Duration posi
         // Apply the clip's per-clip effects (design "dispatchEffectKernel"),
         // here via the software reference hook.
         for (const Effect& effect : layer.clip->effects) {
-            effectFn_(effect, frame.rgba.data(), frame.width, frame.height);
+            if (effect.parameterKeyframes.empty()) {
+                effectFn_(effect, frame.rgba.data(), frame.width, frame.height);
+            } else {
+                effectFn_(evaluateEffect(effect, *layer.clip, position), frame.rgba.data(),
+                          frame.width, frame.height);
+            }
         }
 
         // Alpha-composite onto the target according to this layer's placement (its opacity,
         // and any transition weight, wipe edge or slide offset); preserves the loop invariant
         // for the next layer.
-        blendOver(out, target.width, target.height, frame, placements[li]);
+        blendOver(out, target.width, target.height, frame, placements[li], layer.clip->blendMode);
     }
 
     return RenderedFrame{std::move(lease), position, layers.size()};

@@ -1056,6 +1056,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || !inputs.run_l4_validation
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Install FFmpeg and the slate font
         run: |
           sudo apt-get update -qq
@@ -1074,11 +1077,23 @@ jobs:
             -map '[out]' -c:v libx264 -crf 22 -pix_fmt yuv420p -movflags +faststart palmier-sample.mp4
           ffprobe -v error -show_entries format=duration -of default=nw=1 palmier-sample.mp4
 
+      - name: Render the planar tracking fixture
+        run: |
+          python3 scripts/check_sample_edit.py --make-tracking-frames tracking-frames
+          ffmpeg -hide_banner -loglevel error -framerate 2 -i 'tracking-frames/frame-%d.pgm' -c:v libx264 -crf 0 -pix_fmt yuv420p palmier-tracking-fixture.mp4
+
       - name: Upload the sample clip
         uses: actions/upload-artifact@v4
         with:
           name: palmier-sample
           path: palmier-sample.mp4
+          if-no-files-found: error
+
+      - name: Upload the planar tracking fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: palmier-tracking-fixture
+          path: palmier-tracking-fixture.mp4
           if-no-files-found: error
 
   package:
@@ -1088,7 +1103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ubuntu: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && '["ubuntu-22.04", "ubuntu-24.04"]' || '["ubuntu-22.04"]') }}
+        ubuntu: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') && '["ubuntu-22.04", "ubuntu-24.04"]' || '["ubuntu-22.04"]') }}
     runs-on: ${{ matrix.ubuntu }}
 
     steps:
@@ -1099,6 +1114,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: palmier-sample
+          path: smoke
+
+      - name: Download the planar tracking fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: palmier-tracking-fixture
           path: smoke
 
       - name: Restore the Jammy shader compiler
@@ -1133,13 +1154,23 @@ jobs:
       - name: Build
         run: cmake --build build-pkg
 
-      - name: Test the Ubuntu 22.04 FFmpeg audio paths
+      - name: Test Ubuntu 22.04 audio, timeline editing, and MCP
         if: matrix.ubuntu == 'ubuntu-22.04'
         run: |
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=ON
-          cmake --build build-pkg --target palmier_media_tests palmier_media_audio_tests
-          ctest --test-dir build-pkg --output-on-failure --no-tests=error \
-            -R '^(AudioOnlyAssetTest|AudioGraph)\.'
+          cmake --build build-pkg --target palmier_media_tests palmier_media_audio_tests \
+            palmier_media_audio_engine_tests palmier_media_playback_tests palmier_gpu_tests \
+            palmier_core_edit_commands_tests palmier_services_tool_registry_schema_tests \
+            palmier_services_project_store_tests palmier_services_session_tools_tests \
+            palmier_services_mcp_protocol_tests palmier_services_mcp_executor_tests \
+            palmier_services_still_frame_capture_tests palmier_ui_shell_tests
+          editing='AgentEditBatch|AgentTimelineRead|AgentEffectAnimation|ToolRegistrySchema|SlipClipCommand|RollEditCommand'
+          effects='EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ChromaKey|CornerPin|ShapeMask|EffectMix|CompositorRender|ProjectStore.*'
+          media='AudioOnlyAssetTest|AudioGraph|AudioEngine|DecoderClipFrameProvider|MediaToolsTest|MediaRelinkToolsTest'
+          tools='McpProtocolToolsCall|McpToolExecutor|SubtitleImportTools|CaptureContactSheet|PointTrackingTool|PlanarTrackingTool'
+          qt='QtMainThreadInvokerTest|FramePreviewEncoder'
+          xvfb-run -a ctest --test-dir build-pkg --output-on-failure --no-tests=error \
+            -R "^(${editing}|${effects}|${media}|${tools}|${qt})\."
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=OFF
 
       # `dpkg-shlibdeps` (CPACK_DEBIAN_PACKAGE_SHLIBDEPS) needs it on PATH; it
@@ -1299,7 +1330,7 @@ jobs:
           echo "The package installed in a clean Ubuntu runtime and painted $(cat smoke/colours) distinct colours under Xvfb." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the package, its log, and the launch screenshot
-        if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || failure())
+        if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || failure())
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.ubuntu == 'ubuntu-24.04' && 'palmier-pro-deb-package' || 'palmier-pro-deb-package-ubuntu-22.04' }}
@@ -1308,6 +1339,8 @@ jobs:
             cpack.log
             smoke/palmier-pro-installed-launch.png
             smoke/palmier-sample-frame.png
+            smoke/palmier-sample-contact-sheet.png
+            smoke/palmier-planar-frame.png
             smoke/app.log
             smoke/xvfb.log
           if-no-files-found: warn

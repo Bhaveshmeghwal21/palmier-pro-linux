@@ -291,7 +291,18 @@ TEST(ApplicationComposition, TheEndpointServesTheDocumentedMcpHandshake) {
     //
     // The test that was missing is this one: the previous MCP test used `dispatch()`,
     // which keeps the executor envelope, so it could not see the gap.
-    ApplicationComposition composition{ephemeralConfig()};
+    constexpr char kBlackPixelPng[] = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg"
+                                      "YGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+    AppConfig config = ephemeralConfig();
+    config.framePreviewEncoder = [&](const std::uint8_t* rgba, std::uint32_t width,
+                                     std::uint32_t height) {
+        EXPECT_GT(width, 0u);
+        EXPECT_GT(height, 0u);
+        EXPECT_EQ(rgba[0], 0);
+        EXPECT_EQ(rgba[3], 255);
+        return palmier::services::EncodedFramePreview{kBlackPixelPng, 1, 1};
+    };
+    ApplicationComposition composition{std::move(config)};
     ASSERT_TRUE(composition.start().isOk());
 
     const auto post = [](std::string body) {
@@ -374,6 +385,70 @@ TEST(ApplicationComposition, TheEndpointServesTheDocumentedMcpHandshake) {
     EXPECT_NE(called.body.find(composition.projectSession().status().projectId.toString()),
               std::string::npos)
         << "the tool call did not reach the composed session's project";
+
+    // A visual tool returns the PNG once, as native MCP image content. Text
+    // and structured clients still receive compact metadata for the same frame.
+    const std::uint64_t revision = composition.projectSession().revision();
+    const auto captured = composition.mcpServer().dispatchWithContext(
+        post(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":)"
+             R"({"name":"timeline.capture_frame","arguments":{"mode":"image","positionNs":7}}})"),
+        context);
+    ASSERT_EQ(captured.status, 200);
+    const auto visual = Json::parse(captured.body);
+    ASSERT_TRUE(visual.isOk()) << captured.body;
+    const Json* captureResult = visual.value().find("result");
+    ASSERT_NE(captureResult, nullptr) << captured.body;
+    EXPECT_FALSE(captureResult->boolOr("isError", true));
+    const Json* content = captureResult->find("content");
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->asArray().size(), 2u);
+    EXPECT_EQ(content->asArray()[0].stringOr("type"), "text");
+    EXPECT_EQ(content->asArray()[1].stringOr("type"), "image");
+    EXPECT_EQ(content->asArray()[1].stringOr("mimeType"), "image/png");
+    EXPECT_EQ(content->asArray()[1].stringOr("data"), kBlackPixelPng);
+    const Json* metadata = captureResult->find("structuredContent");
+    ASSERT_NE(metadata, nullptr);
+    EXPECT_EQ(metadata->intOr("positionNs"), 7);
+    EXPECT_EQ(metadata->intOr("width"), 1);
+    EXPECT_EQ(metadata->intOr("height"), 1);
+    EXPECT_EQ(metadata->intOr("revision"), static_cast<std::int64_t>(revision));
+    EXPECT_EQ(content->asArray()[0].stringOr("text"), metadata->dump());
+    const auto imagePosition = captured.body.find(kBlackPixelPng);
+    ASSERT_NE(imagePosition, std::string::npos);
+    EXPECT_EQ(captured.body.rfind(kBlackPixelPng), imagePosition);
+    EXPECT_EQ(composition.projectSession().revision(), revision);
+
+    const auto sheet = composition.mcpServer().dispatchWithContext(
+        post(R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":)"
+             R"({"name":"timeline.capture_contact_sheet","arguments":{"positionsNs":[82,51]}}})"),
+        context);
+    ASSERT_EQ(sheet.status, 200);
+    const auto parsedSheet = Json::parse(sheet.body);
+    ASSERT_TRUE(parsedSheet.isOk()) << sheet.body;
+    const Json* sheetResult = parsedSheet.value().find("result");
+    ASSERT_NE(sheetResult, nullptr) << sheet.body;
+    EXPECT_FALSE(sheetResult->boolOr("isError", true));
+    const Json* sheetContent = sheetResult->find("content");
+    ASSERT_NE(sheetContent, nullptr);
+    ASSERT_EQ(sheetContent->asArray().size(), 2u);
+    EXPECT_EQ(sheetContent->asArray()[1].stringOr("type"), "image");
+    EXPECT_EQ(sheetContent->asArray()[1].stringOr("data"), kBlackPixelPng);
+    const Json* sheetMetadata = sheetResult->find("structuredContent");
+    ASSERT_NE(sheetMetadata, nullptr);
+    EXPECT_EQ(sheetMetadata->intOr("revision"), static_cast<std::int64_t>(revision));
+    const Json* tiles = sheetMetadata->find("tiles");
+    ASSERT_NE(tiles, nullptr);
+    ASSERT_EQ(tiles->asArray().size(), 2u);
+    EXPECT_EQ(tiles->asArray()[0].intOr("positionNs"), 82);
+    EXPECT_EQ(tiles->asArray()[1].intOr("positionNs"), 51);
+    const auto tracked = composition.mcpServer().dispatchWithContext(
+        post(
+            R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":)"
+            R"({"name":"timeline.track_point","arguments":{"positionsNs":[7,51],"x":25,"y":25}}})"),
+        context);
+    EXPECT_EQ(tracked.status, 200);
+    EXPECT_NE(tracked.body.find("the seed patch has insufficient texture"), std::string::npos);
+    EXPECT_EQ(composition.projectSession().revision(), revision);
 
     composition.stop();
 }

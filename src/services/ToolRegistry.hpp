@@ -61,11 +61,16 @@
 #include "core/Result.hpp"
 #include "services/Json.hpp"
 #include "services/MediaImportService.hpp"
+#include "services/PlanarTracker.hpp"
+#include "services/PointTracker.hpp"
 #include "services/ToolSchema.hpp"
 
 namespace palmier::services {
 
 class ProjectSession;  // services/ProjectSession.hpp — the current project.
+
+/// Internal PNG payload for timeline previews. MCP moves it into an image content block.
+inline constexpr std::string_view kTimelinePreviewPngField = "previewPngBase64";
 
 // ---------------------------------------------------------------------------
 // Tool descriptor
@@ -121,6 +126,9 @@ struct ToolRegistryHooks {
     using MediaImportHook =
         std::function<Result<ImportedAsset>(const std::filesystem::path& path)>;
 
+    using MediaRelinkHook = std::function<Result<ImportedAsset>(const Uuid& assetId,
+                                                                const std::filesystem::path& path)>;
+
     /// Handles `generation.generate` (Requirement 6): validate + gate + generate
     /// + place. Typically an adapter over GenerativeMediaCoordinator (task 14.2).
     Tool::Handler generate;
@@ -137,6 +145,9 @@ struct ToolRegistryHooks {
 
     /// `media.import` (task 4.4). Empty ⇒ the tool reports Unsupported.
     MediaImportHook importMedia;
+
+    /// `media.relink`. Empty when replacement validation is unavailable.
+    MediaRelinkHook relinkMedia;
 
     /// The session-level tools (task 4.3) and `media.list` (task 4.4). Each of
     /// these five has a default implementation over the bound `ProjectSession`, so
@@ -160,12 +171,27 @@ struct ToolRegistryHooks {
     /// unaffected.
     Tool::Handler transcribeToCaptions;
 
-    /// Handles `timeline.capture_frame` (usable-editor tasks.md task 14):
-    /// render the timeline at a given position and write it to an image file.
+    /// Handles `timeline.capture_frame`: render the timeline at a given position
+    /// and write it to an image file or return an encoded preview.
     /// Typically an adapter over `services::captureFrame()` bound to the one
     /// live `gpu::Compositor` and an image encoder. Empty ⇒ the tool reports
     /// Unsupported ("no image encoder is configured").
     Tool::Handler captureFrame;
+
+    /// Handles `timeline.capture_contact_sheet` using the live compositor and preview encoder.
+    Tool::Handler captureContactSheet;
+
+    using PointTrackingHook =
+        std::function<Result<PointTrack>(const Project&, const PointTrackRequest&)>;
+
+    /// Handles `timeline.track_point` against an immutable project snapshot.
+    PointTrackingHook trackPoint;
+
+    using PlanarTrackingHook =
+        std::function<Result<PlanarTrack>(const Project&, const PlanarTrackRequest&)>;
+
+    /// Handles `timeline.track_planar` against an immutable project snapshot.
+    PlanarTrackingHook trackPlanar;
 };
 
 // ---------------------------------------------------------------------------

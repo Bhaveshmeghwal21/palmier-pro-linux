@@ -296,6 +296,35 @@ TEST(ProjectStore, EmptyProjectRoundTrips) {
     EXPECT_TRUE(loaded.value().assets.empty());
 }
 
+TEST(ProjectStore, HoldAndBezierKeyframesRoundTrip) {
+    Project project = makeSampleProject();
+    const KeyframeTrack animation{AnimatableProperty::Scale,
+                                  {{Duration::zero(), 1.0, Interpolation::Hold},
+                                   {Duration::fromSeconds(1.0), 2.0, Interpolation::Bezier,
+                                    BezierControlPoints{0.2, -0.5, 0.75, 1.5}},
+                                   {Duration::fromSeconds(2.0), 3.0, Interpolation::Smooth}}};
+    project.tracks[0].clips[0].keyframes = {animation};
+
+    const std::string document = serializeProject(project);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    ASSERT_EQ(loaded.value().tracks[0].clips[0].keyframes.size(), 1u);
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].keyframes.front(), animation);
+    EXPECT_EQ(serializeProject(loaded.value()), document);
+}
+
+TEST(ProjectStore, RejectsBezierKeyframesWithOutOfRangeTimeHandles) {
+    Project project = makeSampleProject();
+    project.tracks[0].clips[0].keyframes = {
+        {AnimatableProperty::Scale,
+         {{Duration::zero(), 1.0, Interpolation::Bezier, BezierControlPoints{1.25, 0.0, 1.0, 1.0}},
+          {Duration::fromSeconds(1.0), 2.0}}}};
+
+    const auto loaded = deserializeProject(serializeProject(project));
+    ASSERT_TRUE(loaded.isError());
+    EXPECT_EQ(loaded.error().code(), ErrorCode::InvalidArgument);
+}
+
 TEST(ProjectStore, RejectsMalformedJson) {
     Result<Project> r = deserializeProject("{ this is not valid json ");
     ASSERT_TRUE(r.isError());
@@ -318,12 +347,44 @@ std::string withDeclaredVersion(const Project& p, const std::string& version) {
     return text;
 }
 
+TEST(ProjectStore, LegacyLinearAndSmoothKeyframesLoadWithoutBezierHandles) {
+    Project project = makeSampleProject();
+    project.version = SchemaVersion(1, 8);
+    const KeyframeTrack animation{AnimatableProperty::Scale,
+                                  {{Duration::zero(), 1.0, Interpolation::Linear},
+                                   {Duration::fromSeconds(1.0), 2.0, Interpolation::Smooth}}};
+    project.tracks[0].clips[0].keyframes = {animation};
+
+    const std::string document = serializeProject(project);
+    EXPECT_EQ(document.find("\"bezier\""), std::string::npos);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].keyframes, (std::vector<KeyframeTrack>{animation}));
+}
+
 TEST(ProjectStore, WritesTheCurrentSchemaVersion) {
-    // Schema 1.9 is what this build writes; the addition over 1.8 is Project::markers
-    // (core/Marker.hpp; upstream parity, the `timeline` tool category's marker gap).
-    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 9));
-    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.9\""),
+    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 12));
+    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.12\""),
               std::string::npos);
+}
+
+TEST(ProjectStore, LegacyBlendModeDefaultsToNormalAndOnlyNonNormalRequiresSchemaUpgrade) {
+    Project project = makeSampleProject();
+    project.version = SchemaVersion(1, 9);
+    const auto oldDocument = serializeProject(project);
+    EXPECT_EQ(oldDocument.find("\"blendMode\""), std::string::npos);
+    const auto legacy = deserializeProject(oldDocument);
+    ASSERT_TRUE(legacy.isOk()) << legacy.error().toString();
+    EXPECT_EQ(legacy.value().tracks[0].clips[0].blendMode, BlendMode::Normal);
+    EXPECT_EQ(serializeProject(legacy.value()), oldDocument);
+
+    project.tracks[0].clips[0].blendMode = BlendMode::Screen;
+    const auto document = serializeProject(project);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().toString();
+    EXPECT_EQ(loaded.value().version, SchemaVersion(1, 10));
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].blendMode, BlendMode::Screen);
+    EXPECT_EQ(serializeProject(loaded.value()), document);
 }
 
 // Requirement 7.3: the bump must cost an existing document nothing. An effect with no
@@ -368,6 +429,44 @@ TEST(ProjectStore, AResourcePathRoundTripsExactlyIncludingAwkwardCharacters) {
     const auto loaded = deserializeProject(serializeProject(project));
     ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
     EXPECT_EQ(loaded.value().tracks[0].clips[0].effects[0].resourcePath, path);
+}
+
+TEST(ProjectStore, ChromaKeyParametersRoundTrip) {
+    Project project = makeSampleProject();
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"keyB", 0.9}, {"softness", 0.2}, {"spill", 0.5}}};
+    project.tracks[0].clips[0].effects.push_back(key);
+
+    const auto loaded = deserializeProject(serializeProject(project));
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    const Effect& restored = loaded.value().tracks[0].clips[0].effects.back();
+    EXPECT_EQ(restored.id, key.id);
+    EXPECT_EQ(restored.type, key.type);
+    EXPECT_EQ(restored.parameters, key.parameters);
+}
+
+TEST(ProjectStore, ShapeMaskParametersRoundTrip) {
+    Project project = makeSampleProject();
+    const Effect mask{Uuid::generateV4(),
+                      EffectType::ShapeMask,
+                      {{"shape", 1.0},
+                       {"centerX", 0.25},
+                       {"centerY", 0.75},
+                       {"width", 0.5},
+                       {"height", 0.6},
+                       {"feather", 0.15},
+                       {"invert", 1.0}}};
+    project.tracks[0].clips[0].effects.push_back(mask);
+
+    const std::string document = serializeProject(project);
+    EXPECT_NE(document.find("\"shape_mask\""), std::string::npos);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    const Effect& restored = loaded.value().tracks[0].clips[0].effects.back();
+    EXPECT_EQ(restored.id, mask.id);
+    EXPECT_EQ(restored.type, mask.type);
+    EXPECT_EQ(restored.parameters, mask.parameters);
 }
 
 TEST(ProjectStore, SchemaCompatibilityIsMinorForwardOnly) {

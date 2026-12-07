@@ -114,6 +114,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeSetProjectSettingsTool(session));
     registry.add(detail::makeMediaImportTool(session, std::move(hooks.importMedia)));
     registry.add(detail::makeMediaListTool(session, std::move(hooks.listMedia)));
+    registry.add(detail::makeMediaRelinkTool(session, std::move(hooks.relinkMedia)));
     registry.add(detail::makeMediaSetTagsTool(session));
     registry.add(detail::makeAddTrackTool(session));
     registry.add(detail::makeRemoveTrackTool(session));
@@ -128,6 +129,8 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeApplyLayoutTool(session));
     registry.add(detail::makeSetKeyframesTool(session));
     registry.add(detail::makeTrimClipTool(session));
+    registry.add(detail::makeSlipClipTool(session));
+    registry.add(detail::makeRollEditTool(session));
     registry.add(detail::makeSplitClipTool(session));
     registry.add(detail::makeReorderClipsTool(session));
     // Ripple editing sits with the clip edits it is a variant of (task 8.2).
@@ -139,6 +142,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeRemoveEffectTool(session));
     registry.add(detail::makeReorderEffectsTool(session));
     registry.add(detail::makeSetEffectParameterTool(session));
+    registry.add(detail::makeSetEffectParameterKeyframesTool(session));
     registry.add(detail::makeEditCurvePointTool(session));
     registry.add(detail::makeSetEffectResourceTool(session));
     registry.add(detail::makeAddTransitionTool(session));
@@ -149,16 +153,22 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     // Captions and transcription sits right after text and titles
     // (usable-editor task 13.2).
     registry.add(detail::makeAddCaptionCueTool(session));
+    registry.add(detail::makeImportCaptionsTool(session));
     registry.add(detail::makeSetCaptionTextTool(session));
     registry.add(detail::makeRetimeCaptionCueTool(session));
     registry.add(detail::makeRemoveCaptionCueTool(session));
     registry.add(detail::makeUndoTool(session));
     registry.add(detail::makeRedoTool(session));
+    registry.add(detail::makeApplyBatchTool(session, registry));
     registry.add(detail::makeGenerateTool(session, std::move(hooks.generate)));
     registry.add(detail::makeListModelsTool(session, std::move(hooks.listModels)));
     registry.add(
         detail::makeTranscribeToCaptionsTool(session, std::move(hooks.transcribeToCaptions)));
     registry.add(detail::makeCaptureFrameTool(session, std::move(hooks.captureFrame)));
+    registry.add(
+        detail::makeCaptureContactSheetTool(session, std::move(hooks.captureContactSheet)));
+    registry.add(detail::makeTrackPointTool(session, std::move(hooks.trackPoint)));
+    registry.add(detail::makeTrackPlanarTool(session, std::move(hooks.trackPlanar)));
     registry.add(detail::makeExportTool(session, std::move(hooks.exportTimeline)));
     return registry;
 }

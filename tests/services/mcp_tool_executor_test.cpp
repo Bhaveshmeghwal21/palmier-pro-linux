@@ -297,6 +297,38 @@ TEST(McpToolExecutor, WithinBudgetSucceeds) {
     EXPECT_EQ(clipCount(engine), 1u);
 }
 
+TEST(McpToolExecutor, ExpiredEditBatchPreservesRedoAndProjectRevision) {
+    ProjectSession session;
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    ASSERT_TRUE(registry.invoke("timeline.add_track", Json::object({{"kind", "audio"}})).isOk());
+    ASSERT_TRUE(session.engine().undo().changed());
+
+    const auto before = static_cast<std::int64_t>(session.revision());
+    Json edit = Json::object();
+    edit.set("name", "timeline.add_track");
+    edit.set("arguments", Json::object({{"kind", "video"}}));
+    Json arguments = Json::object();
+    arguments.set("expectedRevision", before);
+    arguments.set("edits", Json::array({std::move(edit)}));
+    int calls = 0;
+    McpToolExecutor::Options options;
+    options.timeBudget = 10ms;
+    options.clock = [&calls] {
+        return std::chrono::steady_clock::time_point{} + (calls++ == 0 ? 0ms : 20ms);
+    };
+    McpToolExecutor executor(registry, &session, std::move(options));
+
+    const auto result = executor.executeTool("edit.apply_batch", arguments);
+    ASSERT_TRUE(result.isError());
+    EXPECT_EQ(result.error().code(), ErrorCode::Timeout);
+    EXPECT_EQ(static_cast<std::int64_t>(session.revision()), before);
+    EXPECT_TRUE(session.engine().snapshot().tracks.empty());
+    EXPECT_EQ(session.engine().undoDepth(), 0u);
+    EXPECT_EQ(session.engine().redoDepth(), 1u);
+    ASSERT_TRUE(session.engine().redo().changed());
+    EXPECT_EQ(session.engine().snapshot().tracks.front().kind, TrackKind::Audio);
+}
+
 // ---------------------------------------------------------------------------
 // 7.10 — no project open: error indicating no project is open
 // ---------------------------------------------------------------------------

@@ -269,6 +269,9 @@ struct AppConfig {
     /// there too).
     services::ImageEncoder imageEncoder;
 
+    /// The in-memory PNG encoder for timeline frame previews and contact sheets.
+    services::FramePreviewEncoder framePreviewEncoder;
+
     /// The probe backend the one Media_Import_Service validates imports through
     /// (Requirements 1.1, 2.2). Empty means `media::ffmpegProbeBackend()`. A test
     /// injects a synthetic prober so `media.import` is exercisable with no media

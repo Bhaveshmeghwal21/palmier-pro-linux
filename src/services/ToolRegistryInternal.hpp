@@ -80,6 +80,8 @@ inline constexpr const char* kSetClipProperties = "timeline.set_clip_properties"
 inline constexpr const char* kApplyLayout = "timeline.apply_layout";
 inline constexpr const char* kSetKeyframes = "timeline.set_keyframes";
 inline constexpr const char* kTrimClip = "timeline.trim_clip";
+inline constexpr const char* kSlipClip = "timeline.slip_clip";
+inline constexpr const char* kRollEdit = "timeline.roll_edit";
 inline constexpr const char* kSplitClip = "timeline.split_clip";
 inline constexpr const char* kReorderClips = "timeline.reorder_clips";
 // Ripple editing and gap management (usable-editor Phase 3 task 8; Requirement 5).
@@ -91,6 +93,8 @@ inline constexpr const char* kAddEffect = "timeline.add_effect";
 inline constexpr const char* kRemoveEffect = "timeline.remove_effect";
 inline constexpr const char* kReorderEffects = "timeline.reorder_effects";
 inline constexpr const char* kSetEffectParameter = "timeline.set_effect_parameter";
+inline constexpr const char* kSetEffectParameterKeyframes =
+    "timeline.set_effect_parameter_keyframes";
 inline constexpr const char* kEditCurvePoint = "timeline.edit_curve_point";
 inline constexpr const char* kSetEffectResource = "timeline.set_effect_resource";
 inline constexpr const char* kAddTransition = "timeline.add_transition";
@@ -100,6 +104,7 @@ inline constexpr const char* kSetTextContent = "timeline.set_text_content";
 inline constexpr const char* kSetTextStyle = "timeline.set_text_style";
 // Captions and transcription (usable-editor Phase 4 task 13; Requirement 10).
 inline constexpr const char* kAddCaptionCue = "timeline.add_caption_cue";
+inline constexpr const char* kImportCaptions = "timeline.import_captions";
 inline constexpr const char* kSetCaptionText = "timeline.set_caption_text";
 inline constexpr const char* kRetimeCaptionCue = "timeline.retime_caption_cue";
 inline constexpr const char* kRemoveCaptionCue = "timeline.remove_caption_cue";
@@ -109,6 +114,7 @@ inline constexpr const char* kListModels = "generation.list_models";
 inline constexpr const char* kExport = "timeline.export";
 // Still-frame capture (usable-editor tasks.md task 14; no dedicated Requirement).
 inline constexpr const char* kCaptureFrame = "timeline.capture_frame";
+inline constexpr const char* kCaptureContactSheet = "timeline.capture_contact_sheet";
 // Session, media-library and track tools (tasks 4.3-4.5; Requirement 3.1).
 inline constexpr const char* kProjectCreate = "project.create";
 inline constexpr const char* kProjectOpen = "project.open";
@@ -117,6 +123,7 @@ inline constexpr const char* kProjectInfo = "project.info";
 // Mutable project settings (usable-editor Phase 3 task 10; Requirement 7).
 inline constexpr const char* kSetProjectSettings = "project.set_settings";
 inline constexpr const char* kMediaImport = "media.import";
+inline constexpr const char* kMediaRelink = "media.relink";
 inline constexpr const char* kMediaList = "media.list";
 // Media organisation (usable-editor tasks.md task 15; no dedicated Requirement).
 inline constexpr const char* kMediaSetTags = "media.set_tags";
@@ -215,6 +222,8 @@ Result<Uuid> requireUuid(const Json& in, std::string_view key);
 Result<std::int64_t> requireInt(const Json& in, std::string_view key);
 
 Result<double> requireNumber(const Json& in, std::string_view key);
+ArgSpec keyframesArg();
+Result<std::vector<Keyframe>> requireKeyframes(const Json& in);
 
 Result<std::string> requireString(const Json& in, std::string_view key);
 
@@ -266,6 +275,8 @@ Tool makeSetClipPropertiesTool(ProjectSession* session);
 Tool makeApplyLayoutTool(ProjectSession* session);
 Tool makeSetKeyframesTool(ProjectSession* session);
 Tool makeTrimClipTool(ProjectSession* session);
+Tool makeSlipClipTool(ProjectSession* session);
+Tool makeRollEditTool(ProjectSession* session);
 Tool makeRippleDeleteTool(ProjectSession* session);
 Tool makeRippleTrimTool(ProjectSession* session);
 Tool makeCloseGapTool(ProjectSession* session);
@@ -275,6 +286,7 @@ Tool makeAddEffectTool(ProjectSession* session);
 Tool makeRemoveEffectTool(ProjectSession* session);
 Tool makeReorderEffectsTool(ProjectSession* session);
 Tool makeSetEffectParameterTool(ProjectSession* session);
+Tool makeSetEffectParameterKeyframesTool(ProjectSession* session);
 Tool makeSetEffectResourceTool(ProjectSession* session);
 Tool makeEditCurvePointTool(ProjectSession* session);
 Tool makeAddTransitionTool(ProjectSession* session);
@@ -282,6 +294,7 @@ Tool makeAddTextClipTool(ProjectSession* session);
 Tool makeSetTextContentTool(ProjectSession* session);
 Tool makeSetTextStyleTool(ProjectSession* session);
 Tool makeAddCaptionCueTool(ProjectSession* session);
+Tool makeImportCaptionsTool(ProjectSession* session);
 Tool makeSetCaptionTextTool(ProjectSession* session);
 Tool makeRetimeCaptionCueTool(ProjectSession* session);
 Tool makeRemoveCaptionCueTool(ProjectSession* session);
@@ -289,6 +302,9 @@ Tool makeGenerateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeListModelsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeTranscribeToCaptionsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook);
+Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook);
+Tool makeTrackPointTool(ProjectSession* session, ToolRegistryHooks::PointTrackingHook hook);
+Tool makeTrackPlanarTool(ProjectSession* session, ToolRegistryHooks::PlanarTrackingHook hook);
 Tool makeExportTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectCreateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectOpenTool(ProjectSession* session, Tool::Handler hook);
@@ -296,6 +312,7 @@ Tool makeProjectSaveTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectInfoTool(ProjectSession* session, Tool::Handler hook);
 Tool makeSetProjectSettingsTool(ProjectSession* session);
 Tool makeMediaImportTool(ProjectSession* session, ToolRegistryHooks::MediaImportHook hook);
+Tool makeMediaRelinkTool(ProjectSession* session, ToolRegistryHooks::MediaRelinkHook hook);
 Tool makeMediaListTool(ProjectSession* session, Tool::Handler hook);
 Tool makeMediaSetTagsTool(ProjectSession* session);
 Tool makeAddTrackTool(ProjectSession* session);
@@ -304,6 +321,7 @@ Tool makeSetTrackMutedTool(ProjectSession* session);
 Tool makeAddMarkerTool(ProjectSession* session);
 Tool makeRemoveMarkerTool(ProjectSession* session);
 Tool makeUndoTool(ProjectSession* session);
+Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry);
 Tool makeRedoTool(ProjectSession* session);
 
 }  // namespace palmier::services::detail

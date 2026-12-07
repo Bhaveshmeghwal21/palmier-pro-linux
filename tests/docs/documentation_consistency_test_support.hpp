@@ -216,6 +216,12 @@ public:
             }
             return Result<services::ImportedAsset>(std::move(asset));
         };
+        hooks.relinkMedia = [describe = hooks.importMedia](const Uuid& assetId,
+                                                           const std::filesystem::path& path) {
+            auto result = describe(path);
+            result.value().assetId = assetId;
+            return result;
+        };
         // generation.list_models's real hook needs only the catalog (pure,
         // in-tree data — no FFmpeg, no network), so it is wired for real here
         // rather than stubbed, matching this fixture's own stated goal: observe
@@ -265,6 +271,27 @@ public:
             services::Json out = services::Json::object();
             out.set("outputPath", in.stringOr("outputPath"));
             return out;
+        };
+        hooks.captureContactSheet = [](const services::Json&) -> Result<services::Json> {
+            using services::Json;
+            return Json::object({{"revision", std::int64_t{0}},
+                                 {"width", std::int64_t{320}},
+                                 {"height", std::int64_t{180}},
+                                 {"tiles", Json::array()}});
+        };
+        hooks.trackPoint = [](const Project& project, const services::PointTrackRequest& request) {
+            return services::PointTrack{project.canvas,
+                                        request.positions.front(),
+                                        {{request.positions.front(), request.seed, 1.0},
+                                         {request.positions.back(), std::nullopt, 0.0}}};
+        };
+        hooks.trackPlanar = [](const Project& project,
+                               const services::PlanarTrackRequest& request) {
+            const services::PlanarQuad corners{{{25, 25}, {75, 25}, {75, 75}, {25, 75}}};
+            return services::PlanarTrack{project.canvas,
+                                         request.positions.front(),
+                                         {{request.positions.front(), corners, 1.0},
+                                          {request.positions.back(), std::nullopt, 0.0}}};
         };
         registry_ = services::buildDefaultToolRegistry(session_, std::move(hooks));
     }
@@ -383,6 +410,12 @@ private:
     // Requirement). media.set_tags looks its asset up through mediaLibrary(),
     // not Project.assets, so it needs its own real asset registered there.
     const Uuid taggedAsset = observer.registerMediaLibraryAsset();
+    services::Json relink = object();
+    relink.set("assetId", taggedAsset.toString());
+    relink.set("path", std::string{"/media/replacement.mp4"});
+    observer.run("media.relink", relink);
+    relink.set("path", std::string{"/media/replacement.wav"});
+    observer.run("media.relink", relink);
     services::Json setTags = object();
     setTags.set("assetId", taggedAsset.toString());
     services::Json tags = services::Json::array();
@@ -448,11 +481,12 @@ private:
     move.set("timelineStartNs", 6 * kSecond);
     observer.run("timeline.move_clip", move);
 
-    // Both properties at once, so each optional field of the rendered payload is observed.
+    // Set the optional properties that the tool returns.
     services::Json clipProps = object();
     clipProps.set("clipId", secondClip);
     clipProps.set("opacity", services::Json(0.5));
     clipProps.set("gain", services::Json(0.75));
+    clipProps.set("blendMode", services::Json("screen"));
     observer.run("timeline.set_clip_properties", clipProps);
 
     // Two keyframes so the rendered keyframeCount is a number a reader can check.
@@ -488,12 +522,27 @@ private:
     trim.set("sourceDurationNs", 4 * kSecond);
     observer.run("timeline.trim_clip", trim);
 
+    services::Json slip = object();
+    slip.set("clipId", firstClip);
+    slip.set("deltaNs", kSecond / 4);
+    slip.set("sourceDurationNs", 4 * kSecond);
+    observer.run("timeline.slip_clip", slip);
+    observer.run("edit.undo", object());
+
     // A split at an interior playhead, so `rightClipId` is observed.
     services::Json split = object();
     split.set("clipId", firstClip);
     split.set("playheadNs", 1 * kSecond);
     const services::Json splitResult = observer.run("timeline.split_clip", split);
     const std::string rightOfSplit = splitResult.stringOr("rightClipId");
+
+    services::Json roll = object();
+    roll.set("leftClipId", firstClip);
+    roll.set("rightClipId", rightOfSplit);
+    roll.set("boundaryNs", kSecond + kSecond / 4);
+    roll.set("leftSourceDurationNs", 4 * kSecond);
+    observer.run("timeline.roll_edit", roll);
+    observer.run("edit.undo", object());
 
     // Ripple editing and gap management (task 8; Requirement 5), exercised on the
     // split's own right-hand piece so nothing `secondClip` is used for downstream
@@ -550,6 +599,12 @@ private:
     setParameter.set("parameter", std::string{"amount"});
     setParameter.set("value", 0.4);
     observer.run("timeline.set_effect_parameter", setParameter);
+    services::Json animateParameter = object();
+    animateParameter.set("clipId", secondClip);
+    animateParameter.set("effectId", firstEffectId);
+    animateParameter.set("parameter", std::string{"amount"});
+    animateParameter.set("keyframes", services::Json::array());
+    observer.run("timeline.set_effect_parameter_keyframes", animateParameter);
 
     // A tone-curve control point on the same effect (monitoring-and-grading
     // Requirement 5.7). Only "add" is exercised here: the observer's job is to record
@@ -672,16 +727,45 @@ private:
 
     observer.run("timeline.remove_caption_cue", with("clipId", services::Json(captionCueId)));
 
+    services::Json importCaptions = object();
+    importCaptions.set("trackId", captionTrackId);
+    importCaptions.set("format", std::string{"webvtt"});
+    importCaptions.set("content", std::string{"WEBVTT\n\n00:00.000 --> 00:01.000\nHello"});
+    observer.run("timeline.import_captions", importCaptions);
+
     // Still-frame capture (usable-editor tasks.md task 14; no dedicated
     // Requirement).
     services::Json captureFrame = object();
     captureFrame.set("outputPath", (scratchDirectory / "documentation-check-frame.png").string());
     captureFrame.set("positionNs", static_cast<std::int64_t>(0));
     observer.run("timeline.capture_frame", captureFrame);
+    observer.run("timeline.capture_contact_sheet",
+                 with("positionsNs", services::Json::array({std::int64_t{0}, kSecond})));
+    observer.run("timeline.track_point",
+                 services::Json::object(
+                     {{"positionsNs", services::Json::array({0, kSecond})}, {"x", 25}, {"y", 25}}));
+    using services::Json;
+    observer.run("timeline.track_planar",
+                 Json::object({{"positionsNs", Json::array({0, kSecond})},
+                               {"corners", Json::array({Json::object({{"x", 25}, {"y", 25}}),
+                                                        Json::object({{"x", 75}, {"y", 25}}),
+                                                        Json::object({{"x", 75}, {"y", 75}}),
+                                                        Json::object({{"x", 25}, {"y", 75}})})}}));
 
     observer.run("timeline.delete_clip", with("clipId", services::Json(secondClip)));
     observer.run("edit.undo", object());
     observer.run("edit.redo", object());
+
+    const services::Json timeline = observer.run("timeline.read", object());
+    services::Json edit = object();
+    edit.set("name", std::string{"timeline.add_marker"});
+    edit.set("arguments", addMarkerArgs);
+    services::Json edits = services::Json::array();
+    edits.push_back(std::move(edit));
+    services::Json batch = object();
+    batch.set("expectedRevision", timeline.intOr("revision"));
+    batch.set("edits", std::move(edits));
+    observer.run("edit.apply_batch", batch);
 
     const std::filesystem::path document = scratchDirectory / "documentation-check.palmier";
     observer.run("project.save", with("path", services::Json(document.string())));
@@ -755,13 +839,16 @@ inline const CheckRun& checkRun() {
         append(out.defects, testsupport::checkSettings(out.settings, liveSettings()));
         append(out.defects, testsupport::checkResultFields(out.tools, out.observed));
 
-        // The two hook-owned payloads, against the field names their real rendering
-        // function sets.
+        // Check hook-owned payloads against the public field names their real handlers set.
         const std::vector<std::pair<std::string, std::pair<std::string, std::string>>> hookOwned{
             {"timeline.export",
              {"src/services/ExportToolSurface.cpp", "Json exportOutcomeToJson("}},
             {"generation.generate",
-             {"src/app/ApplicationCompositionHooks.cpp", "makeGenerateHook("}}};
+             {"src/app/ApplicationCompositionHooks.cpp", "makeGenerateHook("}},
+            {"timeline.capture_frame",
+             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureFrameHook("}},
+            {"timeline.capture_contact_sheet",
+             {"src/app/ApplicationCompositionHooks.cpp", "makeCaptureContactSheetHook("}}};
         for (const auto& [toolName, where] : hookOwned) {
             const testsupport::FunctionFieldScan scan = testsupport::scanJsonSetFields(
                 testsupport::readWholeFile(sourcePath(where.first)), where.second);

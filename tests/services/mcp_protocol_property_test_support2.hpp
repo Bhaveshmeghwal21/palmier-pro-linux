@@ -26,7 +26,16 @@ namespace testsupport_mcpprotocolpropertytest {
             const std::size_t count =
                 std::max<std::size_t>(spec.minLength.value_or(0), drawIndex(3));
             for (std::size_t i = 0; i < count; ++i) {
-                items.push_back(Json(Uuid::generateV4().toString()));
+                if (!spec.objectItemArgs.empty()) {
+                    Json item = Json::object();
+                    for (const auto& field : spec.objectItemArgs) {
+                        if (field.required) item.set(field.name, validValue(field, scratch));
+                    }
+                    items.push_back(std::move(item));
+                } else {
+                    items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                        : Json(Uuid::generateV4().toString()));
+                }
             }
             return items;
         }
@@ -143,13 +152,32 @@ struct Invocation {
     const Project project = session.engine().snapshot();
 
     Json args = Json::object();
+    if (name == kReadTimeline) {
+        if (*rc::gen::arbitrary<bool>()) {
+            args.set("rangeStartNs", std::int64_t{0});
+            args.set("rangeEndNs", std::int64_t{1'000'000'000});
+        }
+        return Invocation{name, std::move(args)};
+    }
+    if (name == "edit.apply_batch") {
+        Json arguments = Json::object();
+        arguments.set("timelineNs", std::int64_t{0});
+        Json edit = Json::object();
+        edit.set("name", "timeline.add_marker");
+        edit.set("arguments", std::move(arguments));
+        Json edits = Json::array();
+        edits.push_back(std::move(edit));
+        args.set("expectedRevision", static_cast<std::int64_t>(session.revision()));
+        args.set("edits", std::move(edits));
+        return Invocation{name, std::move(args)};
+    }
 
     // The arg-less tools, and the hook-backed tools, take their arguments straight
     // from the schema. `edit.undo` / `edit.redo` (task 10.1) belong here: they take
     // no arguments and an empty history is the engine's documented successful
     // no-op, never an error, so they are applicable to every generated project.
-    if (name == kReadTimeline || name == kProjectInfo || name == kMediaList || name == kUndo ||
-        name == kRedo || isHookBacked(name)) {
+    if (name == kProjectInfo || name == kMediaList || name == kUndo || name == kRedo ||
+        isHookBacked(name)) {
         return Invocation{name, schemaValidArgs(tool, scratch)};
     }
 
@@ -245,6 +273,27 @@ struct Invocation {
         return Invocation{name, std::move(args)};
     }
 
+    if (name == kSlipClip) {
+        const Clip& clip = project.tracks.front().clips.front();
+        const Duration delta = Duration::fromMilliseconds(kClipLengthMs / 4);
+        args.set("clipId", Json(clip.id.toString()));
+        args.set("deltaNs", Json(delta.nanoseconds()));
+        args.set("sourceDurationNs", Json((clip.sourceOut + delta).nanoseconds()));
+        return Invocation{name, std::move(args)};
+    }
+    if (name == kRollEdit) {
+        const auto cut = std::ranges::find(project.tracks, std::string{"Seed cut"}, &Track::name);
+        RC_ASSERT(cut != project.tracks.end());
+        const Clip& left = cut->clips.front();
+        const Clip& right = cut->clips.back();
+        const Duration delta = Duration::fromMilliseconds(kClipLengthMs / 4);
+        args.set("leftClipId", Json(left.id.toString()));
+        args.set("rightClipId", Json(right.id.toString()));
+        args.set("boundaryNs", Json((right.timelineStart + delta).nanoseconds()));
+        args.set("leftSourceDurationNs", Json((left.sourceOut + delta).nanoseconds()));
+        return Invocation{name, std::move(args)};
+    }
+
     // Everything below needs a clip. The seed project always has at least two on
     // its first track, so this is reachable for every generated project.
     const Track* track = drawTrackWithClips(project);
@@ -331,11 +380,18 @@ struct Invocation {
                                          Duration::fromMilliseconds(2 * kClipGapMs).nanoseconds()));
         return Invocation{name, std::move(args)};
     }
-    if (name == kSetKeyframes) {
+    if (name == kSetKeyframes || name == kSetEffectParameterKeyframes) {
         // Two keyframes on a drawn property, so the generated call exercises a real animation
         // rather than the empty-list clear.
-        args.set("clipId", Json(anyClip.id.toString()));
-        args.set("property", Json(drawEnumValue(registry, kSetKeyframes, "property")));
+        if (name == kSetKeyframes) {
+            args.set("clipId", Json(anyClip.id.toString()));
+            args.set("property", Json(drawEnumValue(registry, kSetKeyframes, "property")));
+        } else {
+            const Clip& seeded = project.tracks[0].clips[0];
+            args.set("clipId", Json(seeded.id.toString()));
+            args.set("effectId", Json(seeded.effects.front().id.toString()));
+            args.set("parameter", Json("mix"));
+        }
         Json points = Json::array();
         Json first = Json::object();
         first.set("timeNs", Json(static_cast<std::int64_t>(0)));
@@ -507,6 +563,13 @@ struct Invocation {
         }
     }
     RC_ASSERT(captionTrack != nullptr);
+
+    if (name == "timeline.import_captions") {
+        args.set("trackId", captionTrack->id.toString());
+        args.set("format", "srt");
+        args.set("content", "1\n100:00:00,000 --> 100:00:01,000\nEnd");
+        return Invocation{name, std::move(args)};
+    }
 
     if (name == kAddCaptionCue) {
         args.set("trackId", Json(captionTrack->id.toString()));

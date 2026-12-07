@@ -141,6 +141,7 @@ constexpr std::string_view kProjectSave = "project.save";
 constexpr std::string_view kProjectInfo = "project.info";
 constexpr std::string_view kSetProjectSettings = "project.set_settings";
 constexpr std::string_view kMediaImport = "media.import";
+constexpr std::string_view kMediaRelink = "media.relink";
 constexpr std::string_view kMediaList = "media.list";
 constexpr std::string_view kMediaSetTags = "media.set_tags";
 constexpr std::string_view kAddTrack = "timeline.add_track";
@@ -157,6 +158,8 @@ constexpr std::string_view kSetClipProperties = "timeline.set_clip_properties";
 constexpr std::string_view kApplyLayout = "timeline.apply_layout";
 constexpr std::string_view kSetKeyframes = "timeline.set_keyframes";
 constexpr std::string_view kTrimClip = "timeline.trim_clip";
+constexpr std::string_view kSlipClip = "timeline.slip_clip";
+constexpr std::string_view kRollEdit = "timeline.roll_edit";
 constexpr std::string_view kSplitClip = "timeline.split_clip";
 constexpr std::string_view kReorderClips = "timeline.reorder_clips";
 constexpr std::string_view kRippleDelete = "timeline.ripple_delete";
@@ -166,6 +169,7 @@ constexpr std::string_view kAddEffect = "timeline.add_effect";
 constexpr std::string_view kRemoveEffect = "timeline.remove_effect";
 constexpr std::string_view kReorderEffects = "timeline.reorder_effects";
 constexpr std::string_view kSetEffectParameter = "timeline.set_effect_parameter";
+constexpr std::string_view kSetEffectParameterKeyframes = "timeline.set_effect_parameter_keyframes";
 constexpr std::string_view kEditCurvePoint = "timeline.edit_curve_point";
 constexpr std::string_view kSetEffectResource = "timeline.set_effect_resource";
 constexpr std::string_view kAddTransition = "timeline.add_transition";
@@ -180,11 +184,14 @@ constexpr std::string_view kRetimeCaptionCue = "timeline.retime_caption_cue";
 constexpr std::string_view kRemoveCaptionCue = "timeline.remove_caption_cue";
 constexpr std::string_view kTranscribeToCaptions = "timeline.transcribe_to_captions";
 constexpr std::string_view kCaptureFrame = "timeline.capture_frame";
+constexpr std::string_view kCaptureContactSheet = "timeline.capture_contact_sheet";
+constexpr std::string_view kTrackPoint = "timeline.track_point";
+constexpr std::string_view kTrackPlanar = "timeline.track_planar";
 constexpr std::string_view kGenerate = "generation.generate";
 constexpr std::string_view kListModels = "generation.list_models";
 constexpr std::string_view kExport = "timeline.export";
 
-/// The five tools whose capability is supplied by the composition root. In a test
+/// Tools whose capability is supplied by the composition root. In a test
 /// binary no hook is wired, so they answer `Unsupported` — accounted for, not
 /// treated as a failure. `generation.list_models` (usable-editor Phase 2 task 7;
 /// PR 406) belongs here for the same reason as `generation.generate`: its handler
@@ -203,7 +210,8 @@ constexpr std::string_view kExport = "timeline.export";
 /// "not configured in this build" reason the other four already have.
 [[nodiscard]] inline bool isHookBacked(std::string_view tool) {
     return tool == kGenerate || tool == kListModels || tool == kExport || tool == kMediaImport ||
-           tool == kTranscribeToCaptions || tool == kCaptureFrame;
+           tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame ||
+           tool == kCaptureContactSheet || tool == kTrackPoint || tool == kTrackPlanar;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +332,19 @@ constexpr std::int64_t kClipGapMs = 500;      ///< so an added clip has somewher
         }
         project.tracks.push_back(std::move(track));
     }
+
+    Track cutTrack;
+    cutTrack.id = Uuid::generateV4();
+    cutTrack.name = "Seed cut";
+    for (int side = 0; side < 2; ++side) {
+        Clip clip;
+        clip.id = Uuid::generateV4();
+        clip.assetRef = project.assets.front();
+        clip.timelineStart = Duration::fromMilliseconds(side * kClipLengthMs);
+        clip.sourceOut = Duration::fromMilliseconds(kClipLengthMs);
+        cutTrack.clips.push_back(std::move(clip));
+    }
+    project.tracks.push_back(std::move(cutTrack));
 
     // A guaranteed text track with a guaranteed text clip (usable-editor task 12;
     // Requirement 9), mirroring track 0's guaranteed effect above: tools that

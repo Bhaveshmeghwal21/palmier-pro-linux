@@ -6,6 +6,7 @@
 
 #include "services/McpProtocolHandler.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -29,18 +30,37 @@ bool isAcceptableId(const Json& id) {
 
 /// The `content` + `isError` result shape of Requirements 9.4, 9.5 and 9.16: a
 /// `content` array whose first entry is a text entry, plus the error flag.
-Json toolResult(std::string text, bool isError) {
+Json toolResult(std::string text, bool isError, Json image = {}) {
     Json entry = Json::object();
     entry.set("type", Json("text"));
     entry.set("text", Json(std::move(text)));
 
     Json content = Json::array();
     content.push_back(std::move(entry));
+    if (!image.isNull()) content.push_back(std::move(image));
 
     Json result = Json::object();
     result.set("content", std::move(content));
     result.set("isError", Json(isError));
     return result;
+}
+
+/// Move the preview bytes out before serializing the metadata as text and JSON.
+Json takeTimelinePreviewImage(Json& payload) {
+    if (!payload.isObject()) return {};
+    auto& members = payload.asObject();
+    const auto png = std::find_if(members.begin(), members.end(), [](const Json::Member& member) {
+        return member.first == kTimelinePreviewPngField;
+    });
+    if (png == members.end() || !png->second.isString() || png->second.asString().empty())
+        return {};
+
+    Json image = Json::object();
+    image.set("type", "image");
+    image.set("mimeType", "image/png");
+    image.set("data", std::move(png->second));
+    members.erase(png);
+    return image;
 }
 
 }  // namespace
@@ -331,7 +351,16 @@ McpReply McpProtocolHandler::handleToolsCall(const McpRequestContext& context, c
 
     if (outcome.isOk()) {
         Json payload = std::move(outcome).value();
-        Json result = toolResult(payload.dump(), /*isError=*/false);
+        Json image;
+        if (toolName == "timeline.capture_contact_sheet" ||
+            (toolName == "timeline.capture_frame" && arguments.stringOr("mode") == "image")) {
+            image = takeTimelinePreviewImage(payload);
+            if (image.isNull()) {
+                return successReply(
+                    id, toolResult(toolName + " did not return a PNG preview", /*isError=*/true));
+            }
+        }
+        Json result = toolResult(payload.dump(), /*isError=*/false, std::move(image));
         result.set("structuredContent", std::move(payload));
         return successReply(id, std::move(result));
     }

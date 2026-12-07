@@ -39,6 +39,33 @@ void writeMediaAssetRef(JsonWriter& w, const MediaAssetRef& ref) {
     w.endObject();
 }
 
+void writeKeyframePoints(JsonWriter& w, const std::vector<Keyframe>& keyframes) {
+    w.beginArray();
+    for (const Keyframe& point : keyframes) {
+        w.beginObject();
+        writeDuration(w, "time", point.time);
+        w.key("value");
+        w.valueDouble(point.value);
+        w.key("interpolation");
+        w.valueString(std::string{interpolationName(point.interpolation)});
+        if (point.bezier) {
+            w.key("bezier");
+            w.beginObject();
+            w.key("x1");
+            w.valueDouble(point.bezier->x1);
+            w.key("y1");
+            w.valueDouble(point.bezier->y1);
+            w.key("x2");
+            w.valueDouble(point.bezier->x2);
+            w.key("y2");
+            w.valueDouble(point.bezier->y2);
+            w.endObject();
+        }
+        w.endObject();
+    }
+    w.endArray();
+}
+
 void writeEffect(JsonWriter& w, const Effect& fx) {
     w.beginObject();
     writeUuid(w, "id", fx.id);
@@ -58,6 +85,24 @@ void writeEffect(JsonWriter& w, const Effect& fx) {
     if (!fx.resourcePath.empty()) {
         w.key("resourcePath");
         w.valueString(fx.resourcePath);
+    }
+    if (!fx.parameterKeyframes.empty()) {
+        w.key("parameterKeyframes");
+        w.beginObject();
+        for (const auto& [parameter, track] : fx.parameterKeyframes) {
+            w.key(parameter);
+            if (track.timeDomain == KeyframeTimeDomain::Timeline) {
+                writeKeyframePoints(w, track.points);
+                continue;
+            }
+            w.beginObject();
+            w.key("timeDomain");
+            w.valueString(std::string{keyframeTimeDomainName(track.timeDomain)});
+            w.key("points");
+            writeKeyframePoints(w, track.points);
+            w.endObject();
+        }
+        w.endObject();
     }
     w.endObject();
 }
@@ -118,6 +163,10 @@ void writeClip(JsonWriter& w, const Clip& clip) {
     w.valueDouble(clip.gain);
     w.key("opacity");
     w.valueDouble(clip.opacity);
+    if (clip.blendMode != BlendMode::Normal) {
+        w.key("blendMode");
+        w.valueString(blendModeName(clip.blendMode));
+    }
     // Schema 1.6: where the picture sits on the canvas, and the clip's own edge fades.
     w.key("transform");
     w.beginObject();
@@ -147,17 +196,7 @@ void writeClip(JsonWriter& w, const Clip& clip) {
         w.key("property");
         w.valueString(std::string{animatablePropertyName(track.property)});
         w.key("points");
-        w.beginArray();
-        for (const Keyframe& point : track.keyframes) {
-            w.beginObject();
-            writeDuration(w, "time", point.time);
-            w.key("value");
-            w.valueDouble(point.value);
-            w.key("interpolation");
-            w.valueString(std::string{interpolationName(point.interpolation)});
-            w.endObject();
-        }
-        w.endArray();
+        writeKeyframePoints(w, track.keyframes);
         w.endObject();
     }
     w.endArray();

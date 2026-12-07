@@ -277,15 +277,19 @@ Result<AudioBuffer> AudioEngine::mixWindow(const Project* project, Duration from
 
                 // Requirement 6.9: once a clip's audio decode has failed, the rest
                 // of its timeline range is silence.
-                if (failedClips_.find(clip.id) != failedClips_.end()) {
-                    contribution.failed = true;
-                    report.contributions.push_back(std::move(contribution));
-                    continue;
+                if (const auto failed = failedClips_.find(clip.id); failed != failedClips_.end()) {
+                    if (failed->second == clip.assetRef &&
+                        failed->second.sourcePath == clip.assetRef.sourcePath) {
+                        contribution.failed = true;
+                        report.contributions.push_back(std::move(contribution));
+                        continue;
+                    }
+                    failedClips_.erase(failed);
                 }
 
                 auto entryResult = ensureAsset(clip.assetRef);
                 if (entryResult.isError()) {
-                    failedClips_.insert(clip.id);
+                    failedClips_.emplace(clip.id, clip.assetRef);
                     ++stats_.failedClips;
                     errors_.push_back("audio decode failed for asset '" +
                                       assetLabel(clip.assetRef) + "': " +
@@ -349,7 +353,7 @@ Result<AudioBuffer> AudioEngine::mixWindow(const Project* project, Duration from
                     // (the buffer's tail is already silent), silence the rest of the
                     // clip from now on, and report an error naming the asset. The
                     // other clips are untouched and mixing continues.
-                    failedClips_.insert(clip.id);
+                    failedClips_.emplace(clip.id, clip.assetRef);
                     ++stats_.failedClips;
                     errors_.push_back("audio decode failed for asset '" +
                                       assetLabel(clip.assetRef) + "': " +
@@ -480,8 +484,11 @@ Result<AudioEngine::AssetEntry*> AudioEngine::ensureAsset(const MediaAssetRef& r
     }
 
     if (auto it = assets_.find(ref.assetId); it != assets_.end()) {
-        touch(ref.assetId);
-        return &it->second;
+        if (it->second.sourcePath == ref.sourcePath) {
+            touch(ref.assetId);
+            return &it->second;
+        }
+        retire(ref.assetId);
     }
 
     std::filesystem::path path;
@@ -503,6 +510,7 @@ Result<AudioEngine::AssetEntry*> AudioEngine::ensureAsset(const MediaAssetRef& r
 
     AssetEntry entry;
     entry.decoder = std::make_unique<MediaDecoder>(std::move(opened).value());
+    entry.sourcePath = ref.sourcePath;
     ++stats_.decodersOpened;
 
     if (entry.decoder->hasAudio()) {
@@ -571,8 +579,12 @@ void AudioEngine::touch(const Uuid& assetId) {
 void AudioEngine::evictLeastRecentlyUsed() {
     if (lru_.empty()) return;
     const Uuid victim = lru_.back();
-    lru_.pop_back();
-    auto it = assets_.find(victim);
+    retire(victim);
+}
+
+void AudioEngine::retire(const Uuid& assetId) {
+    lru_.remove(assetId);
+    auto it = assets_.find(assetId);
     if (it == assets_.end()) return;
     if (it->second.decoder) {
         // Requirement 14.8 / upstream PR 405: closing a decode context must never

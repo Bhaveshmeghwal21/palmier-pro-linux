@@ -32,7 +32,8 @@ Tool makeAddEffectTool(ProjectSession* session) {
                      .required = true,
                      .description = "Effect type: brightness, contrast, blur, "
                                     "crop_transform, color_grade, invert_colors, "
-                                    "tone_curve, lut, denoise, secondary_grade, custom.",
+                                    "tone_curve, lut, denoise, secondary_grade, chroma_key, "
+                                    "corner_pin, shape_mask, custom.",
                      .enumValues = effectTypeValues()})
         .arg(ArgSpec{.name = "parameters",
                      .kind = JsonKind::Object,
@@ -178,6 +179,56 @@ Tool makeSetEffectParameterTool(ProjectSession* session) {
                             std::make_unique<SetEffectParameterCommand>(
                                 clipId.value(), effectId.value(), parameter.value(), value.value()),
                             std::move(out));
+    };
+    return t;
+}
+
+Tool makeSetEffectParameterKeyframesTool(ProjectSession* session) {
+    Tool t;
+    t.name = kSetEffectParameterKeyframes;
+    t.description = "Set or clear animation for a named effect parameter in timeline, clip, "
+                    "or source time.";
+    std::vector<std::string> domains;
+    for (const auto& [domain, name] : kKeyframeTimeDomains) {
+        domains.emplace_back(name);
+    }
+    t.schema.arg(uuidArg("clipId", true, "UUID of the clip carrying the effect."))
+        .arg(uuidArg("effectId", true, "UUID of the effect to animate."))
+        .arg(ArgSpec{
+            .name = "parameter",
+            .kind = JsonKind::String,
+            .required = true,
+            .description = "A name in the effect's animatableParameters from timeline.read."})
+        .arg(keyframesArg())
+        .arg(ArgSpec{.name = "timeDomain",
+                     .kind = JsonKind::String,
+                     .description = "Clock for timeNs: timeline (default), clip, or source.",
+                     .enumValues = std::move(domains)});
+    t.handler = [session](const Json& in) -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen(kSetEffectParameterKeyframes));
+        const auto clipId = requireUuid(in, "clipId");
+        if (clipId.isError()) return err<Json>(clipId.error());
+        const auto effectId = requireUuid(in, "effectId");
+        if (effectId.isError()) return err<Json>(effectId.error());
+        const auto parameter = requireString(in, "parameter");
+        if (parameter.isError()) return err<Json>(parameter.error());
+        auto keyframes = requireKeyframes(in);
+        if (keyframes.isError()) return err<Json>(std::move(keyframes).error());
+        const auto domain = parseKeyframeTimeDomain(in.stringOr("timeDomain", "timeline"));
+        if (!domain || (in.contains("timeDomain") && !in.find("timeDomain")->isString())) {
+            return err<Json>(
+                invalidArgument("field 'timeDomain' must be timeline, clip, or source"));
+        }
+        auto command = std::make_unique<SetEffectParameterKeyframesCommand>(
+            clipId.value(), effectId.value(), parameter.value(),
+            EffectParameterTrack{*domain, std::move(keyframes).value()});
+        Json out =
+            Json::object({{"clipId", clipId.value().toString()},
+                          {"effectId", effectId.value().toString()},
+                          {"parameter", parameter.value()},
+                          {"timeDomain", keyframeTimeDomainName(*domain)},
+                          {"keyframeCount", static_cast<std::int64_t>(command->keyframeCount())}});
+        return applyCommand(session->engine(), std::move(command), std::move(out));
     };
     return t;
 }

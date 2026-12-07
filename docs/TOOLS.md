@@ -36,14 +36,15 @@ either. A `string` marked *uuid* below publishes `"format": "uuid"` and rejects 
 argument, applies a command or touches the media library, so nothing has changed when that error
 comes back.
 
-**`status` versus `noOp`.** Every tool that applies an `EditCommand` reports either
+**`status` versus `noOp`.** Tools marked *(command result)* report either
 `"status": "applied"` or the pair `"noOp": true` and `"indication": "<engine message>"` — a request
 that was legal but changed nothing. The two are mutually exclusive and only one of them appears.
 Tools carrying this pair are marked *(command result)* below.
 
-**Four tools have no built-in implementation** and depend on a collaborator the composition root
+**Some tools depend on a collaborator** the composition root
 installs. Absent it they return `Unsupported`, after the no-project check:
 `media.import is not available: no media import service is configured`,
+`media.relink is not available: no media import service is configured`,
 `generation.generate is not available: no generative backend is configured`,
 `generation.list_models is not available: no model catalog is configured`,
 `timeline.export is not available: no export engine is configured`. The session and media-listing
@@ -86,9 +87,17 @@ preference. Changing it changes what the checker sees.
 
 Read the current project timeline (tracks, clips, effects, transitions).
 
-No arguments.
+An empty argument object reads the whole timeline. Optionally set `rangeStartNs` and
+`rangeEndNs` to return only clips and markers intersecting a half-open timeline interval.
+The start defaults to zero and an omitted end leaves the range open. The response keeps the
+original clip positions, the full project duration and the project revision.
 
-Result — the whole project value:
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `rangeStartNs` | integer | no | Included start, at least 0 |
+| `rangeEndNs` | integer | no | Excluded end, greater than the start |
+
+Result:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -98,6 +107,7 @@ Result — the whole project value:
 | `canvas` | object | `{ "width": int, "height": int }` |
 | `colorSpace` | string | e.g. `Rec.709` |
 | `version` | string | document schema version |
+| `revision` | integer | current session revision for edits made against this read |
 | `tracks` | array | see below |
 | `assets` | array | each `{ "assetId": string, "sourcePath": string }` |
 | `markers` | array | each `{ "markerId": string, "timelineNs": integer, "label": string }` |
@@ -107,11 +117,22 @@ Each `tracks` entry: `id` (string), `kind` (`"video"` or `"audio"`), `muted` (bo
 (bool), `clips` (array).
 
 Each `clips` entry: `id`, `assetId`, `sourcePath` (strings), `timelineStartNs`, `sourceInNs`,
-`sourceOutNs`, `durationNs` (integers), `opacity`, `gain` (numbers), `effects` (array), and
-`transitionIn` — either an object or JSON `null`, never absent.
+`sourceOutNs`, `durationNs`, `fadeInNs`, `fadeOutNs` (integers), `opacity`, `gain`, `speed`
+(numbers), `blendMode` (string), `transform` (object), `effects` and `keyframes` (arrays), and
+`transitionIn` (object or JSON `null`). A caption cue carries `captionText`. A title carries
+`textStyle` with its text, font, color, alignment and position.
 
 Each `effects` entry: `id` (string), `type` (string), `parameters` (object of name → number).
+Its `animatableParameters` array lists numeric controls accepted by
+`timeline.set_effect_parameter_keyframes`. Its `parameterKeyframes` object maps each animated
+parameter to an array of points in the same format accepted by that tool. The object is empty
+when the effect has no animation. `parameterKeyframeDomains` maps each animated parameter to
+`timeline`, `clip`, or `source`. Send the corresponding domain when replacing its points.
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).
+
+Each `keyframes` entry contains a `property` and an array of `keyframes`. Supply those fields
+with the clip ID to `timeline.set_keyframes` to edit the track. An unanimated clip has an empty
+`keyframes` array.
 
 ## `project.create`
 
@@ -223,8 +244,28 @@ List the assets registered in the current project's media library.
 No arguments.
 
 Result: `assets` (array of `{ "assetId": string, "sourcePath": string, "displayName": string,
-"tags": array of string }`, where `displayName` is the source path's filename) and `count`
+"tags": array of string, "missing": bool }`, where `displayName` is the source path's filename
+and `missing` indicates that the source path does not name a regular file) and `count`
 (integer).
+
+## `media.relink`
+
+Find the `assetId` of an offline source with `media.list` and supply the replacement file. The edit
+keeps the existing asset and clip IDs, source ranges, and timeline edits. A known replacement stream
+duration must cover every source out-point that uses it, and video and audio clips require their
+respective decodable streams. The replacement path must be available to the editor and may only be
+registered to the specified asset. `edit.undo` restores the previous path and `edit.redo` reapplies
+the relink. Save the project to persist the change.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `assetId` | string *uuid* | **yes** | must name an asset in the current media library |
+| `path` | string | **yes** | 1–4096 characters |
+
+Result: `assetId` (string), `sourcePath` (string), `containerFormat` (string), `durationMs`
+(integer), `hasVideo` (bool), `hasAudio` (bool). `width` (integer) and `height` (integer) are
+present only when a decodable video stream declares its resolution. `fps` (number) is present only
+when a frame rate was determined.
 
 ## `media.set_tags`
 
@@ -349,7 +390,7 @@ Result: `clipId` (string), `timelineStartNs` (integer), *(command result)*.
 
 ## `timeline.set_clip_properties`
 
-Change a clip's opacity or audio gain after it has been created.
+Change a clip's properties, including opacity, gain, and blend mode.
 
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
@@ -365,11 +406,16 @@ Change a clip's opacity or audio gain after it has been created.
 | `fadeInNs` | integer | no | >= 0; ramp up over this long at the clip's leading edge |
 | `fadeOutNs` | integer | no | >= 0; ramp down over this long at the trailing edge |
 | `speed` | number | no | 0.01 .. 100.0; playback rate, 2.0 plays twice as fast |
+| `blendMode` | string | no | `normal`, `multiply`, `screen`, `overlay`, `add`, `difference` |
 
-Result: `clipId` (string), `opacity` (number), `gain` (number), *(command result)*.
+Result: `clipId` (string), `opacity` (number), `gain` (number), `blendMode` (string), *(command result)*.
 
 An absent argument leaves that property unchanged, and a call naming none is an accepted
-no-op. `opacity` and `gain` appear in the result only when they were given.
+no-op. `opacity`, `gain`, and `blendMode` appear in the result only when they were given.
+
+The default `normal` mode uses standard clip opacity. The other modes combine the clip's color
+with the composite below it, where their coverage overlaps. Clip opacity and fades still control
+how much of the result is visible. Saving a non-normal mode uses project schema 1.10.
 
 **Placement.** A clip's default placement fits it to the canvas preserving aspect ratio and
 centres it, which is what `centerX` 0.5, `centerY` 0.5, `scale` 1.0 mean. `scale` multiplies
@@ -433,7 +479,7 @@ Animate one of a clip's properties over the timeline.
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
 | `property` | string | **yes** | `opacity`, `gain`, `centerX`, `centerY`, `scale`, `rotationDegrees` |
-| `keyframes` | array | **yes** | objects, each with `timeNs` (integer >= 0) and `value` (number), plus an optional `interpolation` of `linear` or `smooth` |
+| `keyframes` | array | **yes** | objects with `timeNs` (integer >= 0), `value` (number), optional `interpolation` (`linear`, `smooth`, `hold`, `bezier`), and `bezier` controls for `bezier` interpolation |
 
 Result: `clipId` (string), `property` (string), `keyframeCount` (integer), *(command result)*.
 
@@ -446,6 +492,14 @@ only way back.
 speed: changing a clip's speed does not redistribute its keyframes. Keyframes given out of order are
 sorted, and two sharing an instant collapse to the last given, because a property cannot hold two
 values at one moment.
+
+Each keyframe sets the interpolation to the next one. `linear` is the default. `smooth` eases
+both ends, and `hold` keeps the current value until the next keyframe, where it jumps to the new
+value. `bezier` takes a `bezier` object such as `{"x1": 0.25, "y1": 0.1, "x2": 0.75, "y2": 1.0}`.
+The x coordinates are fractions of elapsed segment time and must be in `[0, 1]`. The y coordinates
+are fractions of the change in value. They must be finite and can extend outside `[0, 1]` to
+overshoot. For example, a `y2` greater than `1` can carry a scale animation past its target before
+settling on it at the next keyframe.
 
 Outside the keyframed span the nearest value holds — before the first keyframe the first value,
 after the last the last — so a property never falls to an implied zero beyond the keyframes you set.
@@ -466,6 +520,35 @@ Trim a clip's start or end edge to a new source boundary.
 | `sourceDurationNs` | integer | no | ≥ 0; defaults to the clip's current out-point |
 
 Result: `clipId` (string), *(command result)*.
+
+## `timeline.slip_clip`
+
+Shift a media clip's in-point and out-point by the same amount. The position and duration on the
+timeline stay fixed. A request outside the source range fails without editing the clip.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `clipId` | string *uuid* | **yes** | media clip to slip |
+| `deltaNs` | integer | **yes** | signed shift in source nanoseconds |
+| `sourceDurationNs` | integer | **yes** | full source duration, ≥ 1 nanosecond |
+
+Result: `clipId` (string), *(command result)*.
+
+## `timeline.roll_edit`
+
+Move the cut between two consecutive media clips on the same track. The left clip's start and the
+right clip's end stay fixed. The cut must have no gap or transition. The new cut must leave each
+clip at least one timeline frame, fit the available source handles, and map exactly at both clips'
+playback speeds.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `leftClipId` | string *uuid* | **yes** | clip before the cut |
+| `rightClipId` | string *uuid* | **yes** | clip after the cut |
+| `boundaryNs` | integer | **yes** | new cut position on the timeline, ≥ 0 |
+| `leftSourceDurationNs` | integer | **yes** | full duration of the left clip's source, ≥ 1 nanosecond |
+
+Result: `leftClipId` (string), `rightClipId` (string), *(command result)*.
 
 ## `timeline.split_clip`
 
@@ -553,7 +636,7 @@ Append an effect to a clip's effect chain.
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
-| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `custom` |
+| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `corner_pin`, `shape_mask`, `custom` |
 | `parameters` | object | no | named numeric effect parameters; non-numeric members are ignored |
 
 An unknown `type` is rejected rather than silently becoming `custom`.
@@ -565,6 +648,9 @@ Result: `effectId` (string), *(command result)*.
 Each effect type reads a fixed set of numeric parameters. **A name the effect does not read is
 silently ignored** — there is no error — so a misspelled or invented parameter renders as if it
 had never been passed. The defaults below are what an absent parameter falls back to.
+
+Built-in effects also accept `mix` in the range 0–1 (default 1). Set it to 0 to bypass the effect.
+Intermediate levels blend the input and processed RGBA layer.
 
 | Type | Parameter | Default | Meaning |
 |---|---|---|---|
@@ -593,10 +679,29 @@ had never been passed. The defaults below are what an absent parameter falls bac
 | | `satMin` `satMax` | 0.0, 1.0 | Selected saturation band (HSV saturation). |
 | | `lumaMin` `lumaMax` | 0.0, 1.0 | Selected luma band (Rec.601). |
 | | `softness` | 0.0 | Feathering outside each band, 0.0–1.0. `0.0` is a hard edge. |
+| `chroma_key` | `keyR` `keyG` `keyB` | 0.0, 1.0, 0.0 | The background color to key in normalized RGB, clamped to 0–1. |
+| | `tolerance` | 0.1 | Fully transparent radius around the key chroma, clamped to 0–1. |
+| | `softness` | 0.1 | Width of the transition from transparent to original alpha, clamped to 0–1. |
+| | `spill` | 0.0 | Suppression of the dominant key color channel on soft edges, clamped to 0–1. |
+| `corner_pin` | `topLeftX` `topLeftY` | 0.0, 0.0 | Upper-left corner of the projected layer. Coordinates are normalized within the layer before timeline placement. |
+| | `topRightX` `topRightY` | 1.0, 0.0 | Upper-right corner. |
+| | `bottomRightX` `bottomRightY` | 1.0, 1.0 | Lower-right corner. |
+| | `bottomLeftX` `bottomLeftY` | 0.0, 1.0 | Lower-left corner. The area outside the quadrilateral is transparent. |
+| `shape_mask` | `shape` | 0.0 | Rectangle below 0.5, ellipse from 0.5 upward. |
+| | `centerX` `centerY` | 0.5, 0.5 | Center measured from the upper-left of the clip frame. Each coordinate is clamped to 0–1. |
+| | `width` `height` | 1.0, 1.0 | Fractions of the clip frame's width and height, clamped to 0–1. A zero dimension produces an empty mask. |
+| | `feather` | 0.0 | Width of the transition centered on the edge, as a fraction of the shorter clip-frame dimension. Clamped to 0–1. |
+| | `invert` | 0.0 | Values from 0.5 upward reverse the mask coverage. |
 | `custom` | *(any)* | | Carries parameters for a kernel this build does not implement. |
 
 There is no `temperature`, `tint`, `scale`, `rotation` or `opacity` among these. Clip opacity is
 a property of the clip, set by `timeline.add_clip` or `timeline.set_clip_properties`.
+
+`corner_pin` expects four convex corners in clockwise order. The effect passes the layer
+through at its original shape when the corners cross or collapse.
+
+`shape_mask` multiplies the clip's existing alpha by the mask coverage. The default rectangle
+covers the whole clip frame. Add Shape Mask in the Inspector to edit these settings on a clip.
 
 #### `denoise` is not `blur`
 
@@ -713,6 +818,54 @@ that did not previously exist on the effect is created; undoing removes it entir
 leaving it at `0`.
 
 Result: `clipId` (string), `effectId` (string), *(command result)*.
+
+## `timeline.set_effect_parameter_keyframes`
+
+Replace or clear one named effect parameter's animation. The timeline preview and export evaluate
+the same track, and the edit is undoable, including inside `edit.apply_batch`.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `clipId` | string *uuid* | **yes** | |
+| `effectId` | string *uuid* | **yes** | |
+| `parameter` | string | **yes** | One of the effect's `animatableParameters` in `timeline.read`. |
+| `keyframes` | array | **yes** | Objects with integer `timeNs` ≥ 0, numeric `value`, optional `interpolation`, and `bezier` for Bézier segments. An empty array clears the track. |
+| `timeDomain` | string | no | `timeline` (default), `clip`, `source` |
+
+- `timeline` uses absolute timeline positions. The animation stays at those positions when the
+  clip moves.
+- `clip` measures elapsed timeline time from the clip's current leading edge. Moving the clip
+  carries the animation with it. A trim or split that creates a new leading edge restarts this
+  clock there. Use this for an entrance timed from the start of a clip.
+- `source` uses timestamps from the start of the source media, including the clip's in-point
+  and playback speed. The animation follows the same source frames through moves, trims, splits,
+  and speed changes. Use this for a mask or correction that follows footage on that clip.
+
+The point format and interpolation modes are the same as in `timeline.set_keyframes`.
+The most recent entry at a duplicate time wins. Before the first point and after the last point
+the closest value holds. Clearing the track restores the effect's static parameter or default.
+Project files using clip or source time require schema 1.12. Timeline-only effect tracks retain
+their existing 1.11 representation.
+
+Result: `clipId` (string), `effectId` (string), `parameter` (string), `timeDomain` (string), `keyframeCount` (integer), *(command result)*.
+
+### Drive a corner pin from a planar track
+
+For an untransformed overlay that fills the canvas, add a `corner_pin` effect and mute the
+overlay track before measuring the plate with `timeline.track_planar`.
+
+1. Read the tracked samples in timeline order. Check for lost samples before applying them.
+2. Convert each corner from a canvas pixel-center index to the normalized coordinates of the
+   overlay. For a full-canvas overlay, use `(x + 0.5) / width` and `(y + 0.5) / height`.
+   An overlay with a separate transform, crop, or aspect fit requires the corresponding
+   conversion to its pre-transform image coordinates.
+3. Use clip time for the overlay to carry the pin along when moved. Subtract the overlay's
+   `timelineStartNs` from each sample's `positionNs` and keep samples inside its timeline span.
+4. Set the matching `topLeftX`, `topLeftY`, `topRightX`, `topRightY`, `bottomRightX`,
+   `bottomRightY`, `bottomLeftX`, and `bottomLeftY` tracks. Apply all eight tracks and unmute
+   the overlay in one `edit.apply_batch`, using the tracker's revision to detect intervening edits.
+5. Capture frames across the shot to check alignment. Revise the affected points in the
+   existing tracks if the overlay drifts.
 
 ## `timeline.edit_curve_point`
 
@@ -888,6 +1041,22 @@ on a `TrackKind::Caption` track (create one with `timeline.add_track` and `kind:
 
 Result: `clipId` (string), *(command result)*.
 
+## `timeline.import_captions`
+
+Import up to 512 cues onto an existing caption track in one undoable edit. Palmier preserves
+millisecond timing and line breaks. Cue identifiers, positioning settings and document-level style
+blocks are skipped. Inline markup remains literal caption text. If any cue overlaps another cue
+on the destination track, the entire import is rejected.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `trackId` | string *uuid* | **yes** | Existing caption track |
+| `format` | string | **yes** | `srt` or `webvtt` |
+| `content` | string | **yes** | UTF-8 document text, up to 128 KiB |
+| `offsetNs` | integer | no | Non-negative offset added to every cue time, defaults to 0 |
+
+Result: `count` (integer), `clipIds` (array, in document order).
+
 ## `timeline.set_caption_text`
 
 Change a caption cue's displayed text.
@@ -948,6 +1117,30 @@ No arguments.
 
 Result: `redone` (bool), `indication` (string), `undoDepth` (integer), `redoDepth` (integer). The
 empty-history rule is the same as `edit.undo`'s.
+
+## `edit.apply_batch`
+
+Apply an ordered group of up to 32 timeline edits as one undo step. Read `timeline.read` immediately
+before planning the edit and pass its `revision` as `expectedRevision`. The tool rejects a stale
+revision before applying anything. Use `requestId` to recover the reply to the most recent batch
+after a disconnect. Retry with the same arguments and ID while the project remains at the
+resulting revision.
+
+Each element of `edits` is an object with the tool `name` and its `arguments` object. The batch
+supports track, marker, clip, layout, keyframe, effect, transition, title and caption edits that use
+the timeline engine. File operations, external media jobs and history operations use their own
+tools. Supply explicit clip IDs when a later call needs to refer to a clip created earlier in the
+batch.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `expectedRevision` | integer | **yes** | Current revision from `timeline.read` |
+| `edits` | array | **yes** | 1 to 32 timeline tool calls in execution order |
+| `requestId` | string *uuid* | no | Client-generated ID for retrying the same batch |
+
+A failed edit reports its one-based index and leaves the timeline and undo/redo history intact.
+
+Result: `revision` (integer), `results` (array of individual tool replies in execution order).
 
 ## `generation.generate`
 
@@ -1012,18 +1205,115 @@ Result: `status` (string — `"transcribed"` or `"no_audio_found"`), `cuesAdded`
 
 ## `timeline.capture_frame`
 
-Write the frame at a given timeline position to an image file (usable-editor tasks.md task 14; no
-dedicated Requirement). Hook-backed: requires a configured image encoder.
+Capture the composited frame at a timeline position as a file or an inline PNG preview. Both modes
+use the live preview compositor and require the corresponding image encoder.
 
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
-| `outputPath` | string | **yes** | at least 1 character |
+| `outputPath` | string | no | required in file mode, omitted in image mode. At least 1 character |
 | `positionNs` | integer | **yes** | ≥ 0 |
+| `mode` | string | no | `file` (default) or `image` |
 
-The written image is rendered through the SAME `gpu::Compositor` instance the live preview renders
-through, so it matches the preview frame at that position rather than merely resembling it.
+Image mode is for vision-capable MCP clients. It returns the PNG in `result.content` as an MCP
+`image` block alongside a text summary. It preserves the canvas aspect ratio and uses a longest
+edge of up to 640 pixels. The encoder reduces the edge further when needed to fit the 512 KiB PNG
+limit. Each call inspects one position.
 
-Result: `outputPath` (string).
+| Field | Notes |
+|---|---|
+| `outputPath` (string) | Present only in file mode. Destination path for the full-size capture. |
+| `positionNs` (integer) | Present only in image mode. Timeline position rendered for the preview. |
+| `revision` (integer) | Present only in image mode. Project revision rendered for the preview. |
+| `width` (integer) | Present only in image mode. Encoded preview width in pixels. |
+| `height` (integer) | Present only in image mode. Encoded preview height in pixels. |
+
+## `timeline.capture_contact_sheet`
+
+Render frames from one project revision and return a two-column PNG contact sheet as an MCP image.
+The tiles follow request order from left to right, then top to bottom. Each tile preserves the canvas
+aspect ratio. The sheet fits within a 640-pixel longest edge and a 512 KiB PNG.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–6 non-negative integer timeline positions in nanoseconds |
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the contact sheet |
+| `width` | integer | Encoded sheet width in pixels |
+| `height` | integer | Encoded sheet height in pixels |
+| `tiles` | array | One entry per requested position, in request order |
+
+Each tile contains `positionNs`, `x`, `y`, `width`, and `height`. Tile coordinates are measured in
+encoded image pixels from the top-left corner of the PNG.
+
+## `timeline.track_point`
+
+Follow a visible point through the composited timeline. The tool renders the requested timestamps
+from one project revision and looks for the seed's luminance pattern near the last successful match.
+Coordinates use integer columns and rows of the full project canvas, with `(0, 0)` at the top left.
+When seeding from a scaled frame preview, scale the coordinates to the canvas dimensions first.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–24 strictly increasing non-negative integer nanosecond positions. The first position is the seed frame. |
+| `x` | integer | **yes** | Seed column in canvas pixels. The full patch must fit on the canvas. |
+| `y` | integer | **yes** | Seed row in canvas pixels. The full patch must fit on the canvas. |
+| `patchRadius` | integer | no | 2–10 canvas pixels. Defaults to 6. The square patch is `2 * patchRadius + 1` pixels wide. |
+| `searchRadius` | integer | no | 1–48 canvas pixels on each axis, measured from the last match. Defaults to 24. |
+
+Choose a textured seed with a distinctive surrounding pattern. The tool returns an error when the
+seed lacks texture or a frame fails to render. Use timestamps close enough together that the feature
+stays in the search window. Tracking estimates translation at integer-pixel precision.
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the samples |
+| `width` | integer | Full canvas width in pixels |
+| `height` | integer | Full canvas height in pixels |
+| `trackedThroughNs` | integer | Last successfully located timestamp, or the seed timestamp if the next sample was lost |
+| `samples` | array | One entry per requested timestamp, in request order |
+
+Each sample contains `positionNs`, `x`, `y`, `confidence`, and `lost`. The seed has confidence 1.
+For subsequent matches, the score ranges from 0 to 1 based on pattern similarity and how clearly the
+best match outranks competing locations. A weak or ambiguous match has `lost` set to `true` and
+null coordinates. Later samples are marked lost with confidence 0. The tool leaves the project
+revision and undo history intact.
+
+## `timeline.track_planar`
+
+Track a flat surface through the composited timeline using a convex quadrilateral on the seed
+frame. The tracker selects up to nine textured patches fully inside the quad and estimates a
+projective transform from their matches. The projected corners can follow perspective changes
+and remain usable when a minority of anchors are occluded or move independently of the plane.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–24 strictly increasing non-negative integer nanosecond positions. The first position is the seed frame. |
+| `corners` | array | **yes** | Four objects with non-negative integer `x` and `y` pixel indices inside the full canvas. Order is top left, top right, bottom right, bottom left, clockwise. |
+| `patchRadius` | integer | no | 2–10 canvas pixels. Defaults to 6. |
+| `searchRadius` | integer | no | 1–48 canvas pixels on each axis from each anchor's last projected position. Defaults to 24. |
+
+Choose a surface with distinctive texture distributed across the quad and sample frequently
+enough that features stay in the search window. Each tracked frame needs at least four usable
+matches and a majority of the original anchors. The tool returns an error when the seed lacks
+usable texture or a frame fails to render. Large changes in scale, rotation or appearance can
+cause loss because the matches use luminance patches from the seed frame.
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the track |
+| `width` | integer | Full canvas width in pixels |
+| `height` | integer | Full canvas height in pixels |
+| `trackedThroughNs` | integer | Last successful timestamp, including the seed |
+| `samples` | array | One entry per requested timestamp, in request order |
+
+Each sample contains `positionNs`, `corners`, `confidence`, and `lost`. A successful sample's
+four `{x, y}` corners follow the seed order and can be fractional or outside the canvas. The seed
+has confidence 1. Subsequent confidence scores reflect match strength and the fraction of
+anchors supporting the transform. An unusable fit sets `lost` to `true`, `corners` to null, and
+`confidence` to 0 for that sample and all following samples. The tool leaves the project revision
+and undo history intact.
 
 ## `timeline.export`
 

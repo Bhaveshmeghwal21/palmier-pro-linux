@@ -11,9 +11,44 @@
 
 #include "services/ProjectStoreInternal.hpp"
 
+#include <algorithm>
+
 namespace palmier::services {
 
 using namespace palmier::services::detail;  // NOLINT(google-build-using-namespace)
+
+namespace {
+
+SchemaVersion versionForSave(const Project& project) {
+    constexpr SchemaVersion kTimeDomainVersion{1, 12};
+    if (project.version.major != kTimeDomainVersion.major ||
+        project.version >= kTimeDomainVersion) {
+        return project.version;
+    }
+    constexpr SchemaVersion kEffectAnimationVersion{1, 11};
+    constexpr SchemaVersion kBlendModeVersion{1, 10};
+    SchemaVersion version = project.version;
+    for (const Track& track : project.tracks) {
+        for (const Clip& clip : track.clips) {
+            for (const Effect& effect : clip.effects) {
+                if (std::ranges::any_of(effect.parameterKeyframes, [](const auto& entry) {
+                        return entry.second.timeDomain != KeyframeTimeDomain::Timeline;
+                    })) {
+                    return kTimeDomainVersion;
+                }
+                if (!effect.parameterKeyframes.empty() || effect.type == EffectType::ShapeMask) {
+                    version = std::max(version, kEffectAnimationVersion);
+                }
+            }
+            if (clip.blendMode != BlendMode::Normal) {
+                version = std::max(version, kBlendModeVersion);
+            }
+        }
+    }
+    return version;
+}
+
+}  // namespace
 
 std::string serializeProject(const Project& project) {
     JsonWriter w;
@@ -21,7 +56,7 @@ std::string serializeProject(const Project& project) {
     w.key("format");
     w.valueString(kFormatMagic);
     w.key("version");
-    w.valueString(project.version.toString());
+    w.valueString(versionForSave(project).toString());
     w.key("project");
     writeProject(w, project);
     w.endObject();

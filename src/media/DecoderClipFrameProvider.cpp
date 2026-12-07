@@ -52,25 +52,33 @@ DecoderClipFrameProvider::~DecoderClipFrameProvider() = default;
 void DecoderClipFrameProvider::touch(const Uuid& assetId) {
     const auto it = resident_.find(assetId);
     if (it == resident_.end()) return;
-    lru_.splice(lru_.begin(), lru_, it->second);
-    it->second = lru_.begin();
+    lru_.splice(lru_.begin(), lru_, it->second.recency);
+}
+
+void DecoderClipFrameProvider::retire(const Uuid& assetId) {
+    const auto it = resident_.find(assetId);
+    if (it == resident_.end()) return;
+    lru_.erase(it->second.recency);
+    resident_.erase(it);
+    // Hands the decoder to the DecoderTeardownQueue: the playback thread returns
+    // immediately and the FFmpeg close runs on the teardown thread (Req 14.8).
+    pool_.retireAsset(assetId);
 }
 
 void DecoderClipFrameProvider::evictLeastRecentlyUsed() {
     if (lru_.empty()) return;
     const Uuid victim = lru_.back();
-    lru_.pop_back();
-    resident_.erase(victim);
-    // Hands the decoder to the DecoderTeardownQueue: the playback thread returns
-    // immediately and the FFmpeg close runs on the teardown thread (Req 14.8).
-    pool_.retireAsset(victim);
+    retire(victim);
     ++stats_.evictions;
 }
 
 Result<void> DecoderClipFrameProvider::ensureResident(const MediaAssetRef& asset) {
-    if (resident_.find(asset.assetId) != resident_.end()) {
-        touch(asset.assetId);
-        return ok();
+    if (const auto it = resident_.find(asset.assetId); it != resident_.end()) {
+        if (it->second.sourcePath == asset.sourcePath) {
+            touch(asset.assetId);
+            return ok();
+        }
+        retire(asset.assetId);
     }
 
     auto path = resolver_(asset);
@@ -84,7 +92,7 @@ Result<void> DecoderClipFrameProvider::ensureResident(const MediaAssetRef& asset
     }
 
     lru_.push_front(asset.assetId);
-    resident_.emplace(asset.assetId, lru_.begin());
+    resident_.emplace(asset.assetId, ResidentAsset{lru_.begin(), asset.sourcePath});
     ++stats_.decodersOpened;
 
     // Evict only after the new asset is resident, so the asset just requested is

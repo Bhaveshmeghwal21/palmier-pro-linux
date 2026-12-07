@@ -162,6 +162,113 @@ TEST(CompositorRender, TopOpaqueLayerOccludesLowerLayers) {
     EXPECT_EQ(firstPixel(rf.value()), green);
 }
 
+TEST(CompositorRender, AnimatesEffectMixAtTheRequestedTimelinePosition) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const RgbaColor source{20, 60, 100, 255};
+    compositor.setFrameProvider(solidProvider(4, 4, source));
+    Effect inversion = Effect::invertColors();
+    inversion.parameters["mix"] = 0.25;
+    inversion.parameterKeyframes["mix"].points = {
+        {Duration::fromSeconds(1.0), 0.0},
+        {Duration::fromSeconds(2.0), 1.0, Interpolation::Hold},
+        {Duration::fromSeconds(3.0), 0.0},
+    };
+    const Project project = makeProject({makeVideoTrack({makeClip(1.0, {inversion})})});
+    const RenderTarget target(4, 4);
+
+    const auto before = compositor.renderAt(project, Duration::fromSeconds(0.5), target);
+    ASSERT_TRUE(before.isOk());
+    EXPECT_EQ(firstPixel(before.value()), source);
+    const auto midway = compositor.renderAt(project, Duration::fromSeconds(1.5), target);
+    ASSERT_TRUE(midway.isOk());
+    EXPECT_EQ(firstPixel(midway.value()), (RgbaColor{128, 128, 128, 255}));
+    const auto held = compositor.renderAt(project, Duration::fromSeconds(2.5), target);
+    ASSERT_TRUE(held.isOk());
+    EXPECT_EQ(firstPixel(held.value()), (RgbaColor{235, 195, 155, 255}));
+    const auto afterward = compositor.renderAt(project, Duration::fromSeconds(3.5), target);
+    ASSERT_TRUE(afterward.isOk());
+    EXPECT_EQ(firstPixel(afterward.value()), source);
+    EXPECT_DOUBLE_EQ(project.tracks[0].clips[0].effects[0].parameters.at("mix"), 0.25);
+}
+
+TEST(CompositorRender, AttachedEffectAnimationUsesTheClipOrSourceClockAfterMoving) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const RgbaColor source{20, 60, 100, 255};
+    const RgbaColor inverted{235, 195, 155, 255};
+    compositor.setFrameProvider(solidProvider(4, 4, source));
+    const RenderTarget target(4, 4);
+    const auto sec = [](double time) { return Duration::fromSeconds(time); };
+    Project project = makeProject({makeVideoTrack({makeClip(1.0, {Effect::invertColors()})})});
+    Clip& clip = project.tracks.front().clips.front();
+    clip.sourceIn = sec(2);
+    clip.speed = 2.0;
+    auto& animation = clip.effects.front().parameterKeyframes["mix"];
+    animation.points = {{sec(0), 0.0, Interpolation::Hold}, {sec(4), 1.0}};
+    const auto expectPixel = [&](double time, RgbaColor expected) {
+        const auto frame = compositor.renderAt(project, sec(time), target);
+        ASSERT_TRUE(frame.isOk());
+        EXPECT_EQ(firstPixel(frame.value()), expected) << "at " << time << " seconds";
+    };
+
+    animation.timeDomain = KeyframeTimeDomain::Source;
+    clip.timelineStart = sec(4);
+    expectPixel(4.75, source);    // at source time 3.5
+    expectPixel(5.25, inverted);  // at source time 4.5
+    clip.timelineStart = sec(10);
+    expectPixel(10.75, source);
+    expectPixel(11.25, inverted);
+    clip.timelineStart = sec(11);
+    clip.sourceIn = sec(4);  // same source and timeline pair in the shortened clip
+    expectPixel(11.25, inverted);
+
+    animation.timeDomain = KeyframeTimeDomain::Clip;
+    animation.points.back().time = sec(0.5);
+    expectPixel(11.25, source);
+    expectPixel(11.75, inverted);
+    clip.timelineStart = sec(16);
+    expectPixel(16.25, source);
+    expectPixel(16.75, inverted);
+}
+
+TEST(CompositorRender, ClipBlendModesCombineSourceAndBackdropChannels) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const Clip backdrop = makeClip();
+    Clip source = makeClip();
+    compositor.setFrameProvider([lower = backdrop.id](const Clip& clip, Duration) {
+        return SourceFrame::solid(
+            1, 1, clip.id == lower ? RgbaColor{64, 128, 192, 255} : RgbaColor{192, 128, 64, 255});
+    });
+    const std::pair<BlendMode, RgbaColor> cases[] = {
+        {BlendMode::Normal, {192, 128, 64, 255}},  {BlendMode::Multiply, {48, 64, 48, 255}},
+        {BlendMode::Screen, {208, 192, 208, 255}}, {BlendMode::Overlay, {96, 128, 161, 255}},
+        {BlendMode::Add, {255, 255, 255, 255}},    {BlendMode::Difference, {128, 0, 128, 255}},
+    };
+    for (const auto& [mode, expected] : cases) {
+        SCOPED_TRACE(blendModeName(mode));
+        source.blendMode = mode;
+        const Project project = makeProject({makeVideoTrack({backdrop}), makeVideoTrack({source})});
+        const auto frame = compositor.renderAt(project, kAt, RenderTarget{1, 1});
+        ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+        EXPECT_EQ(firstPixel(frame.value()), expected);
+    }
+}
+
+TEST(CompositorRender, BlendModeIgnoresHiddenBackdropColorAndHonorsClipOpacity) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    Clip clip = makeClip(0.5);
+    clip.blendMode = BlendMode::Multiply;
+    const Project project = makeProject({makeVideoTrack({clip})});
+    compositor.setFrameProvider(solidProvider(1, 1, RgbaColor{200, 80, 20, 255}));
+
+    const auto frame = compositor.renderAt(project, kAt, RenderTarget{1, 1, {0, 0, 255, 0}});
+    ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+    EXPECT_EQ(firstPixel(frame.value()), (RgbaColor{100, 40, 10, 128}));
+}
+
 // --- Export and Preview agree on every effect this spec adds ---------------
 //
 // Requirement 8.2 (monitoring-and-grading): assert that export and Preview agree for every
@@ -311,6 +418,195 @@ TEST(CompositorRender, AppliesPerClipBrightnessEffect) {
     EXPECT_NEAR(out.r, 151, 1); // 100 + 0.2*255
     EXPECT_NEAR(out.g, 151, 1);
     EXPECT_NEAR(out.b, 151, 1);
+}
+
+TEST(EffectMix, ZeroBypassesAnEffectAndHalfBlendsTheOriginalAndProcessedColors) {
+    Effect effect = Effect::brightness(0.4);
+    std::vector<std::uint8_t> pixels{10, 20, 30, 255};
+    const auto original = pixels;
+    effect.parameters["mix"] = 0.0;
+    applyEffectSoftware(effect, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, original);
+
+    effect.parameters["mix"] = 0.5;
+    applyEffectSoftware(effect, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{61, 71, 81, 255}));
+}
+
+TEST(EffectMix, MixPreservesTheColorOfPartiallyKeyedPixels) {
+    const Effect key{Uuid::generateV4(), EffectType::ChromaKey, {{"mix", 0.5}}};
+    std::vector<std::uint8_t> pixels{0, 255, 0, 200};
+    applyEffectSoftware(key, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 255, 0, 100}));
+}
+
+TEST(CornerPin, MapsAnImageToATrapezoidWithTransparentPixelsOutside) {
+    std::vector<std::uint8_t> pixels(8 * 8 * 4, 255);
+    for (std::size_t y = 0; y < 8; ++y) {
+        for (std::size_t x = 0; x < 8; ++x) {
+            pixels[(y * 8 + x) * 4] = static_cast<std::uint8_t>(y * 30);
+        }
+    }
+    const Effect pin{
+        Uuid::generateV4(), EffectType::CornerPin, {{"topLeftX", 0.25}, {"topRightX", 0.75}}};
+
+    applyEffectSoftware(pin, pixels.data(), 8, 8);
+
+    const auto alpha = [&](std::size_t x, std::size_t y) { return pixels[(y * 8 + x) * 4 + 3]; };
+    EXPECT_EQ(alpha(0, 0), 0);
+    EXPECT_EQ(alpha(7, 0), 0);
+    EXPECT_EQ(alpha(3, 0), 255);
+    EXPECT_EQ(alpha(0, 7), 255);
+    EXPECT_EQ(alpha(7, 7), 255);
+    EXPECT_NEAR(pixels[(4 * 8 + 3) * 4], 158, 1);
+}
+
+TEST(CornerPin, DefaultAndCrossedCornersPassThroughTheOriginalPixels) {
+    const std::vector<std::uint8_t> original{255, 0, 0, 128, 0, 255, 0, 255};
+    std::vector<std::uint8_t> pixels = original;
+    Effect pin{Uuid::generateV4(), EffectType::CornerPin};
+    applyEffectSoftware(pin, pixels.data(), 2, 1);
+    EXPECT_EQ(pixels, original);
+
+    pin.parameters = {{"topLeftX", 1.0}, {"topRightX", 0.0}};
+    applyEffectSoftware(pin, pixels.data(), 2, 1);
+    EXPECT_EQ(pixels, original);
+}
+
+TEST(ChromaKey, RemovesMatchingChromaAcrossBrightnessValues) {
+    std::vector<std::uint8_t> pixels{0, 192, 0, 255, 32, 224, 32, 128, 255, 0, 0, 80};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"keyG", 192.0 / 255.0}, {"tolerance", 0.0}, {"softness", 0.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 3, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 192, 0, 0, 32, 224, 32, 0, 255, 0, 0, 80}));
+}
+
+TEST(ChromaKey, SoftnessMultipliesExistingAlphaByMatteCoverage) {
+    std::vector<std::uint8_t> pixels{0, 255, 0, 255, 0, 191, 0, 120, 0, 127, 0, 40};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"tolerance", 0.0}, {"softness", 64.0 / 255.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 3, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 255, 0, 0, 0, 191, 0, 60, 0, 127, 0, 40}));
+}
+
+TEST(ChromaKey, DespillTonesDownTheKeyChannelOnSoftEdges) {
+    std::vector<std::uint8_t> pixels{0, 191, 0, 120, 255, 0, 0, 255};
+    const Effect key{Uuid::generateV4(),
+                     EffectType::ChromaKey,
+                     {{"tolerance", 0.0}, {"softness", 64.0 / 255.0}, {"spill", 1.0}}};
+
+    applyEffectSoftware(key, pixels.data(), 2, 1);
+
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{0, 96, 0, 60, 255, 0, 0, 255}));
+}
+
+TEST(ShapeMask, PositionsAHardRectangleAndKeepsTheSourceColors) {
+    auto frame = SourceFrame::solid(5, 5, RgbaColor{25, 100, 200, 120});
+    const Effect mask{Uuid::generateV4(),
+                      EffectType::ShapeMask,
+                      {{"centerX", 0.3}, {"centerY", 0.7}, {"width", 0.3}, {"height", 0.3}}};
+
+    applyEffectSoftware(mask, frame.rgba.data(), frame.width, frame.height);
+
+    for (std::size_t y = 0; y < frame.height; ++y) {
+        for (std::size_t x = 0; x < frame.width; ++x) {
+            const auto* pixel = frame.rgba.data() + (y * frame.width + x) * 4;
+            EXPECT_EQ(pixel[0], 25);
+            EXPECT_EQ(pixel[1], 100);
+            EXPECT_EQ(pixel[2], 200);
+            EXPECT_EQ(pixel[3], x == 1 && y == 3 ? 120 : 0) << x << ',' << y;
+        }
+    }
+}
+
+TEST(ShapeMask, FeatherAndInvertMultiplyIncomingAlphaOnTheShapeEdge) {
+    const auto original = SourceFrame::solid(5, 3, RgbaColor{25, 100, 200, 120});
+    constexpr int expectedAlpha[] = {0, 60, 120, 60, 0};
+    constexpr int expectedInvertedAlpha[] = {120, 60, 0, 60, 0};
+    for (const double shape : {0.0, 1.0}) {
+        SCOPED_TRACE(shape);
+        auto frame = original;
+        auto inverted = original;
+        Effect mask{Uuid::generateV4(),
+                    EffectType::ShapeMask,
+                    {{"shape", shape}, {"width", 0.4}, {"feather", 2.0 / 3.0}}};
+        applyEffectSoftware(mask, frame.rgba.data(), frame.width, frame.height);
+
+        mask.parameters["invert"] = 1.0;
+        inverted.rgba[(5 + 4) * 4 + 3] = 0;
+        applyEffectSoftware(mask, inverted.rgba.data(), inverted.width, inverted.height);
+
+        for (std::size_t x = 0; x < frame.width; ++x) {
+            EXPECT_EQ(frame.rgba[(5 + x) * 4 + 3], expectedAlpha[x]) << x;
+            EXPECT_EQ(inverted.rgba[(5 + x) * 4 + 3], expectedInvertedAlpha[x]) << x;
+        }
+    }
+}
+
+TEST(ShapeMask, DefaultIsAnIdentityAndAZeroSizeShapeIsEmpty) {
+    const std::vector<std::uint8_t> original{25, 100, 200, 120};
+    auto pixels = original;
+    Effect mask{Uuid::generateV4(), EffectType::ShapeMask};
+    applyEffectSoftware(mask, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, original);
+
+    mask.parameters = {{"shape", 1.0}, {"height", 0.0}, {"feather", 0.5}};
+    applyEffectSoftware(mask, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, (std::vector<std::uint8_t>{25, 100, 200, 0}));
+
+    pixels = original;
+    mask.parameters["invert"] = 1.0;
+    applyEffectSoftware(mask, pixels.data(), 1, 1);
+    EXPECT_EQ(pixels, original);
+}
+
+TEST(CompositorRender, EllipseMaskRevealsLowerLayerInTheCorners) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const Effect mask{Uuid::generateV4(), EffectType::ShapeMask, {{"shape", 1.0}}};
+    const Clip foreground = makeClip(1.0, {mask});
+    const Project project =
+        makeProject({makeVideoTrack({makeClip()}), makeVideoTrack({foreground})});
+    compositor.setFrameProvider([top = foreground.id](const Clip& clip, Duration) -> SourceFrame {
+        const auto color = clip.id == top ? RgbaColor{255, 0, 0, 255} : RgbaColor{0, 0, 255, 255};
+        return SourceFrame::solid(5, 3, color);
+    });
+
+    const auto frame = compositor.renderAt(project, kAt, RenderTarget{5, 3});
+    ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+    const auto* pixels = static_cast<const std::uint8_t*>(frame.value().hostData());
+    const auto red = [&](std::size_t x, std::size_t y) { return pixels[(y * 5 + x) * 4]; };
+    EXPECT_EQ(red(0, 0), 0);
+    EXPECT_EQ(pixels[2], 255);
+    EXPECT_EQ(red(4, 2), 0);
+    EXPECT_EQ(red(0, 1), 255);
+    EXPECT_EQ(red(2, 0), 255);
+    EXPECT_EQ(red(2, 1), 255);
+}
+
+TEST(CompositorRender, ChromaKeyRevealsLowerLayersWithoutAffectingTheForeground) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const Effect key{Uuid::generateV4(), EffectType::ChromaKey};
+    const Clip foreground = makeClip(1.0, {key});
+    const Project project =
+        makeProject({makeVideoTrack({makeClip()}), makeVideoTrack({foreground})});
+    compositor.setFrameProvider([top = foreground.id](const Clip& clip, Duration) -> SourceFrame {
+        if (clip.id == top) return SourceFrame{2, 1, {0, 255, 0, 255, 255, 0, 0, 255}};
+        return SourceFrame::solid(2, 1, RgbaColor{0, 0, 255, 255});
+    });
+
+    const auto frame = compositor.renderAt(project, kAt, RenderTarget{2, 1});
+    ASSERT_TRUE(frame.isOk()) << frame.error().toString();
+    const auto* pixels = static_cast<const std::uint8_t*>(frame.value().hostData());
+    const std::vector<std::uint8_t> expected{0, 0, 255, 255, 255, 0, 0, 255};
+    EXPECT_EQ((std::vector<std::uint8_t>{pixels, pixels + expected.size()}), expected);
 }
 
 TEST(CompositorRender, InjectedSoftwareEffectFnOverridesDefault) {

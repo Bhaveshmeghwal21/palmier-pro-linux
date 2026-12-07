@@ -95,7 +95,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "core/Clip.hpp"
@@ -345,6 +344,7 @@ private:
     /// One asset's resident audio decoder and its cursor state.
     struct AssetEntry {
         std::unique_ptr<MediaDecoder> decoder{};
+        std::string sourcePath;
         bool                          hasAudio = false; ///< false ⇒ silent (6.6).
         int                           sampleRate = 0;
         int                           channels = 0;
@@ -371,6 +371,7 @@ private:
                                                      AudioBuffer& out);
 
     void touch(const Uuid& assetId);
+    void retire(const Uuid& assetId);
     void evictLeastRecentlyUsed();
     void retireAllDecoders();
     void raiseNotice(std::string message);
@@ -402,7 +403,7 @@ private:
 
     std::unordered_map<Uuid, AssetEntry>                assets_{};
     std::list<Uuid>                                     lru_{}; ///< front = most recent.
-    std::unordered_set<Uuid>                            failedClips_{};
+    std::unordered_map<Uuid, MediaAssetRef> failedClips_{};
 };
 
 } // namespace palmier::media

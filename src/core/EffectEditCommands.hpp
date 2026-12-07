@@ -113,6 +113,27 @@ private:
 // revert() restores the parameter's prior value, or removes the key entirely if
 // it did not previously exist, so a parameter that was absent before apply() is
 // absent again after revert() rather than left at 0.
+class SetEffectParameterKeyframesCommand final : public EditCommand {
+public:
+    SetEffectParameterKeyframesCommand(ClipId clipId, Uuid effectId, std::string parameter,
+                                       EffectParameterTrack track);
+
+    [[nodiscard]] std::string_view name() const noexcept override {
+        return "SetEffectParameterKeyframes";
+    }
+    [[nodiscard]] std::size_t keyframeCount() const noexcept { return track_.points.size(); }
+    [[nodiscard]] Result<void> apply(Project& project) override;
+    [[nodiscard]] Result<void> revert(Project& project) override;
+
+private:
+    ClipId clipId_;
+    Uuid effectId_;
+    std::string parameter_;
+    EffectParameterTrack track_;
+    std::optional<EffectParameterTrack> prior_;
+    bool captured_ = false;
+};
+
 class SetEffectParameterCommand final : public EditCommand {
 public:
     SetEffectParameterCommand(ClipId clipId, Uuid effectId, std::string parameter, double value);
@@ -261,13 +282,14 @@ public:
         std::optional<Duration> fadeIn;
         std::optional<Duration> fadeOut;
         std::optional<double> speed;
+        std::optional<BlendMode> blendMode;
 
         /// True when at least one field is present.
         [[nodiscard]] bool any() const noexcept {
             return opacity.has_value() || gain.has_value() || centerX.has_value() ||
                    centerY.has_value() || scale.has_value() || rotationDegrees.has_value() ||
                    flipHorizontal.has_value() || flipVertical.has_value() || fadeIn.has_value() ||
-                   fadeOut.has_value() || speed.has_value();
+                   fadeOut.has_value() || speed.has_value() || blendMode.has_value();
         }
     };
 
@@ -292,6 +314,7 @@ private:
     Duration priorFadeIn_{Duration::zero()};
     Duration priorFadeOut_{Duration::zero()};
     double priorSpeed_{kUnitSpeed};
+    BlendMode priorBlendMode_{BlendMode::Normal};
     bool captured_{false};  // set on apply so revert can refuse without one
 };
 

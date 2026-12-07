@@ -9,10 +9,9 @@
 // services/ToolRegistry.hpp. Every definition below was moved rather than
 // rewritten, so the surface this file contributes is byte-identical to before.
 //
-// One include, because ToolRegistryInternal.hpp states the surface's shared
-// dependency set once for all of these files.
-
 #include "services/ToolRegistryInternal.hpp"
+
+#include "services/StillFrameCapture.hpp"
 
 namespace palmier::services::detail {
 
@@ -156,19 +155,42 @@ Tool makeTranscribeToCaptionsTool(ProjectSession* session, Tool::Handler hook) {
 Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook) {
     Tool t;
     t.name = kCaptureFrame;
-    t.description = "Write the frame at a given timeline position to an image file "
-                    "(usable-editor tasks.md task 14).";
-    // NOT expressible: "the parent directory exists and is writable" is a
-    // filesystem-state rule the schema cannot see; the hook (an adapter over
-    // services::captureFrame) reports it as whatever the underlying encoder
-    // reports.
-    t.schema.arg(stringArg("outputPath", true, "Destination image file path."))
-        .arg(intArg("positionNs", true, "Timeline position to capture, in nanoseconds.", 0));
-    // Absent the hook (no image encoder configured), this reports that
-    // precondition by name; every OTHER tool is unaffected either way.
+    t.description = "Capture the composited timeline frame as an image file or an inline PNG "
+                    "preview for a vision-capable MCP client.";
+    t.schema
+        .arg(ArgSpec{.name = "outputPath",
+                     .kind = JsonKind::String,
+                     .description = "Destination image file path. Required in file mode and "
+                                    "omitted in image mode.",
+                     .minLength = 1})
+        .arg(intArg("positionNs", true, "Timeline position to capture, in nanoseconds.", 0))
+        .arg(ArgSpec{
+            .name = "mode",
+            .kind = JsonKind::String,
+            .description = "File capture ('file', default) or inline PNG preview ('image').",
+            .enumValues = {"file", "image"}});
     t.handler = guardedHookHandler(
         session, kCaptureFrame, std::move(hook),
         "timeline.capture_frame is not available: no image encoder is configured");
+    return t;
+}
+
+Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook) {
+    Tool t;
+    t.name = kCaptureContactSheet;
+    t.description = "Inspect 2 to 6 timeline positions in one composited PNG contact sheet. "
+                    "Each tile is mapped to its timestamp and pixel bounds.";
+    t.schema.arg(
+        ArgSpec{.name = "positionsNs",
+                .kind = JsonKind::Array,
+                .required = true,
+                .description = "Non-negative timeline positions in nanoseconds, in tile order.",
+                .minLength = kContactSheetMinFrames,
+                .maxLength = kContactSheetMaxFrames,
+                .minIntegerItem = 0});
+    t.handler = guardedHookHandler(
+        session, kCaptureContactSheet, std::move(hook),
+        "timeline.capture_contact_sheet is not available: no frame preview encoder is configured");
     return t;
 }
 

@@ -35,10 +35,11 @@
 //
 // Main-thread marshalling (design.md D5, Requirement 9.16). `tools/call` runs the
 // execution step through a `MainThreadInvoker` seam carrying the 60-second budget:
-// the Qt composition posts the work to the main thread and waits, returning a
-// Timeout error when the budget elapses; tests and headless builds supply
+// the Qt composition posts the work to the main thread and returns a Timeout
+// error if the work cannot start within that budget. Once work starts, the
+// dispatcher waits for the executor's outcome. Tests and headless builds use
 // `inlineMainThreadInvoker()`, which runs the work on the calling thread. A
-// Timeout from either path is reported the way Requirement 9.16 specifies — a
+// Timeout from the dispatcher or executor is reported as Requirement 9.16 specifies — a
 // result with `isError` true naming the tool and the exceeded limit, not a
 // transport failure.
 //
@@ -98,8 +99,8 @@ struct McpReply {
 // ---------------------------------------------------------------------------
 
 /// Runs `work` where the project may legally be mutated (the main thread, per
-/// design.md D5) and waits at most `budget` for it, returning a Timeout error when
-/// the budget elapses (Requirement 9.16).
+/// design.md D5). A queued call that has not started when `budget` elapses is
+/// skipped with a Timeout error. Once work starts, return its actual outcome.
 using MainThreadInvoker =
     std::function<Result<Json>(std::function<Result<Json>()> work,
                                std::chrono::milliseconds budget)>;

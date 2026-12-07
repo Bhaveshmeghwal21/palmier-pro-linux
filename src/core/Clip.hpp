@@ -47,7 +47,10 @@
 #ifndef PALMIER_CORE_CLIP_HPP
 #define PALMIER_CORE_CLIP_HPP
 
+#include <array>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/Duration.hpp"
@@ -63,6 +66,31 @@ namespace palmier {
 
 /// Stable identity of a clip. Shares the Uuid identity primitive.
 using ClipId = Uuid;
+
+enum class BlendMode { Normal, Multiply, Screen, Overlay, Add, Difference };
+
+inline constexpr std::array<std::pair<BlendMode, std::string_view>, 6> kBlendModes{{
+    {BlendMode::Normal, "normal"},
+    {BlendMode::Multiply, "multiply"},
+    {BlendMode::Screen, "screen"},
+    {BlendMode::Overlay, "overlay"},
+    {BlendMode::Add, "add"},
+    {BlendMode::Difference, "difference"},
+}};
+
+[[nodiscard]] constexpr std::string_view blendModeName(BlendMode mode) noexcept {
+    for (const auto& [candidate, name] : kBlendModes) {
+        if (candidate == mode) return name;
+    }
+    return "normal";
+}
+
+[[nodiscard]] constexpr std::optional<BlendMode> parseBlendMode(std::string_view name) noexcept {
+    for (const auto& [mode, candidate] : kBlendModes) {
+        if (candidate == name) return mode;
+    }
+    return std::nullopt;
+}
 
 struct Clip {
     ClipId                    id;
@@ -88,6 +116,7 @@ struct Clip {
     std::vector<KeyframeTrack> keyframes;
     std::optional<TextStyle>  textStyle;     ///< Present iff this is a text clip.
     std::optional<std::string> captionText;  ///< Present iff this is a caption cue.
+    BlendMode blendMode{BlendMode::Normal};  ///< How the picture combines with lower layers.
 
     /// Duration occupied on the timeline: the source span rescaled by `speed`.
     ///
@@ -101,6 +130,11 @@ struct Clip {
 
     /// End position on the timeline: timelineStart + duration().
     [[nodiscard]] Duration timelineEnd() const noexcept { return timelineStart + duration(); }
+
+    /// Media time played at a timeline position, including the in-point and playback speed.
+    [[nodiscard]] constexpr Duration sourcePositionAt(Duration position) const noexcept {
+        return sourceIn + sourceDeltaForTimeline(position - timelineStart, speed);
+    }
 
     /// True iff this clip is a text clip (Requirement 9) rather than a media
     /// clip. A short, self-documenting alternative to spelling out

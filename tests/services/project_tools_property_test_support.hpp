@@ -371,7 +371,8 @@ struct Shape {
             const std::size_t count =
                 std::max<std::size_t>(spec.minLength.value_or(0), drawIndex(3));
             for (std::size_t i = 0; i < count; ++i) {
-                items.push_back(Json(Uuid::generateV4().toString()));
+                items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                    : Json(Uuid::generateV4().toString()));
             }
             return items;
         }

@@ -10,7 +10,14 @@
 // supports a stored version iff the major numbers match and the reader's minor is
 // >= the stored minor.
 //
-// The current version is 1.9. Its addition over 1.8 is Project::markers: named points on
+// Version 1.12 adds clip- and source-time effect parameter tracks.
+//
+// Version 1.11 adds Effect::parameterKeyframes and the ShapeMask effect.
+//
+// Version 1.10 adds Clip::blendMode. A clip without the field uses Normal. Saving a project
+// with another mode requires 1.10 so an older editor cannot silently change the composite.
+//
+// Version 1.9's addition over 1.8 is Project::markers: named points on
 // the shared timeline (core/Marker.hpp; upstream parity, the `timeline` tool category's
 // marker gap). A project carrying no "markers" key at all -- every 1.0-1.8 document --
 // reads with an empty list, following the same additive, ignorable pattern
@@ -105,7 +112,7 @@ struct SchemaVersion {
         : major(major_), minor(minor_) {}
 
     /// The schema version this build writes and can fully round-trip.
-    [[nodiscard]] static constexpr SchemaVersion current() noexcept { return SchemaVersion{1, 9}; }
+    [[nodiscard]] static constexpr SchemaVersion current() noexcept { return SchemaVersion{1, 12}; }
 
     /// Can a reader at `reader` load data written at `stored`?
     /// Same major, and the reader is at least as new (minor) as the data.

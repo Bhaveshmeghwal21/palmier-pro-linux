@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,7 +141,7 @@ struct ToolExpectation {
 /// and now says so.
 std::vector<ToolExpectation> expectedSurface() {
     return {
-        {"timeline.read", {}},
+        {"timeline.read", {{"rangeStartNs", "integer", false}, {"rangeEndNs", "integer", false}}},
         // Tasks 4.3-4.5 — the session, media-library and track tools, with exactly
         // the arguments the design's tool table gives them (Requirement 3.1).
         {"project.create",
@@ -159,6 +160,7 @@ std::vector<ToolExpectation> expectedSurface() {
           {"colorSpace", "string", false}}},
         {"media.import", {{"path", "string", true}}},
         {"media.list", {}},
+        {"media.relink", {{"assetId", "string", true}, {"path", "string", true}}},
         // Usable-editor tasks.md task 15 — media organisation; no dedicated
         // Requirement. Argument order matches makeMediaSetTagsTool's schema
         // declaration exactly.
@@ -200,7 +202,8 @@ std::vector<ToolExpectation> expectedSurface() {
           {"flipVertical", "boolean", false},
           {"fadeInNs", "integer", false},
           {"fadeOutNs", "integer", false},
-          {"speed", "number", false}}},
+          {"speed", "number", false},
+          {"blendMode", "string", false}}},
         {"timeline.set_keyframes",
          {{"clipId", "string", true}, {"property", "string", true}, {"keyframes", "array", true}}},
         {"timeline.apply_layout", {{"clipIds", "array", true}, {"layout", "string", true}}},
@@ -209,12 +212,17 @@ std::vector<ToolExpectation> expectedSurface() {
           {"edge", "string", true},
           {"boundaryNs", "integer", true},
           {"sourceDurationNs", "integer", false}}},
+        {"timeline.slip_clip",
+         {{"clipId", "string", true},
+          {"deltaNs", "integer", true},
+          {"sourceDurationNs", "integer", true}}},
+        {"timeline.roll_edit",
+         {{"leftClipId", "string", true},
+          {"rightClipId", "string", true},
+          {"boundaryNs", "integer", true},
+          {"leftSourceDurationNs", "integer", true}}},
         {"timeline.split_clip", {{"clipId", "string", true}, {"playheadNs", "integer", true}}},
         {"timeline.reorder_clips", {{"trackId", "string", true}, {"order", "array", true}}},
-        // Task 8.2 — ripple editing and gap management (Requirement 5).
-        // `timeline.ripple_trim` mirrors `timeline.trim_clip`'s declaration because
-        // the two commands share their clamping rules; the other two take only the
-        // subject clip, because how far the track closes up is project state.
         {"timeline.ripple_delete", {{"clipId", "string", true}}},
         {"timeline.ripple_trim",
          {{"clipId", "string", true},
@@ -231,6 +239,12 @@ std::vector<ToolExpectation> expectedSurface() {
           {"effectId", "string", true},
           {"parameter", "string", true},
           {"value", "number", true}}},
+        {"timeline.set_effect_parameter_keyframes",
+         {{"clipId", "string", true},
+          {"effectId", "string", true},
+          {"parameter", "string", true},
+          {"keyframes", "array", true},
+          {"timeDomain", "string", false}}},
         // Tone-curve control points (monitoring-and-grading Requirement 5.7). index/x/y
         // are declared optional because which of them is required depends on
         // `operation`'s value, which the vocabulary cannot express; that gap is
@@ -289,6 +303,11 @@ std::vector<ToolExpectation> expectedSurface() {
           {"durationNs", "integer", true},
           {"text", "string", true}}},
         {"timeline.set_caption_text", {{"clipId", "string", true}, {"text", "string", true}}},
+        {"timeline.import_captions",
+         {{"trackId", "string", true},
+          {"format", "string", true},
+          {"content", "string", true},
+          {"offsetNs", "integer", false}}},
         {"timeline.retime_caption_cue",
          {{"clipId", "string", true},
           {"timelineStartNs", "integer", false},
@@ -316,10 +335,23 @@ std::vector<ToolExpectation> expectedSurface() {
         // makeTranscribeToCaptionsTool's schema declaration exactly.
         {"timeline.transcribe_to_captions",
          {{"sourceClipId", "string", true}, {"captionTrackId", "string", true}}},
-        // Usable-editor tasks.md task 14 — still-frame capture. Argument order
-        // matches makeCaptureFrameTool's schema declaration exactly.
+        // Still-frame capture as a file or an inline PNG preview.
         {"timeline.capture_frame",
-         {{"outputPath", "string", true}, {"positionNs", "integer", true}}},
+         {{"outputPath", "string", false},
+          {"positionNs", "integer", true},
+          {"mode", "string", false}}},
+        {"timeline.capture_contact_sheet", {{"positionsNs", "array", true}}},
+        {"timeline.track_point",
+         {{"positionsNs", "array", true},
+          {"x", "integer", true},
+          {"y", "integer", true},
+          {"patchRadius", "integer", false},
+          {"searchRadius", "integer", false}}},
+        {"timeline.track_planar",
+         {{"positionsNs", "array", true},
+          {"corners", "array", true},
+          {"patchRadius", "integer", false},
+          {"searchRadius", "integer", false}}},
         // Task 9.7 — `timeline.export` is now wired to services::ExportCoordinator,
         // and Requirement 7.2 lists what a caller may ask for: "an output path,
         // container format, video codec, resolution, frame rate and bit rate".
@@ -347,6 +379,10 @@ std::vector<ToolExpectation> expectedSurface() {
         // Neither takes an argument.
         {"edit.undo", {}},
         {"edit.redo", {}},
+        {"edit.apply_batch",
+         {{"expectedRevision", "integer", true},
+          {"edits", "array", true},
+          {"requestId", "string", false}}},
     };
 }
 
@@ -396,11 +432,70 @@ TEST(ToolRegistrySchema, EveryToolPublishesItsDeclaredArguments) {
     }
 }
 
+TEST(ToolRegistrySchema, ContactSheetRequiresTwoToSixNonNegativeIntegerPositions) {
+    const ToolRegistry registry = buildDefaultToolRegistry(nullptr);
+    const Tool* tool = registry.find("timeline.capture_contact_sheet");
+    ASSERT_NE(tool, nullptr);
+    const Json schema = tool->inputSchema();
+    const Json* positions = schema.find("properties")->find("positionsNs");
+    ASSERT_NE(positions, nullptr);
+    EXPECT_EQ(positions->intOr("minItems"), 2);
+    EXPECT_EQ(positions->intOr("maxItems"), 6);
+    const Json* items = positions->find("items");
+    ASSERT_NE(items, nullptr);
+    EXPECT_EQ(items->stringOr("type"), "integer");
+    EXPECT_EQ(items->intOr("minimum", -1), 0);
+
+    const auto validates = [&](Json::Array array) {
+        return tool->schema.validate(Json::object({{"positionsNs", Json::array(std::move(array))}}))
+            .isOk();
+    };
+    EXPECT_TRUE(validates({0, 1}));
+    EXPECT_TRUE(validates({0, 1, 2, 3, 4, 5}));
+    EXPECT_FALSE(validates({0}));
+    EXPECT_FALSE(validates({0, 1, 2, 3, 4, 5, 6}));
+    EXPECT_FALSE(validates({0, -1}));
+    EXPECT_FALSE(validates({0, 1.5}));
+    EXPECT_FALSE(validates({0, "1"}));
+}
+
 // ---------------------------------------------------------------------------
 // 9.9 — the declared set is closed: an undeclared key is rejected rather than
 // silently ignored (the `additionalProperties: true` hole the hand-written
 // schemas left open).
 // ---------------------------------------------------------------------------
+
+Json valueForRequiredArgument(const ArgSpec& spec) {
+    switch (spec.kind) {
+        case JsonKind::String:
+            if (spec.uuid) return Json(Uuid::generateV4().toString());
+            if (!spec.enumValues.empty()) return Json(spec.enumValues.front());
+            return Json(std::string(std::max<std::size_t>(spec.minLength.value_or(1), 1), 'x'));
+        case JsonKind::Integer:
+            return Json(std::max<std::int64_t>(spec.minInt.value_or(1), 1));
+        case JsonKind::Number:
+            return Json(std::max(spec.minNum.value_or(1.0), 1.0));
+        case JsonKind::Bool:
+            return Json(true);
+        case JsonKind::Array: {
+            Json item;
+            if (!spec.objectItemArgs.empty()) {
+                item = Json::object();
+                for (const ArgSpec& field : spec.objectItemArgs) {
+                    if (field.required) item.set(field.name, valueForRequiredArgument(field));
+                }
+            } else if (spec.minIntegerItem) {
+                item = Json(*spec.minIntegerItem);
+            } else {
+                item = Json(Uuid::generateV4().toString());
+            }
+            return Json::array(Json::Array(spec.minLength.value_or(0), item));
+        }
+        case JsonKind::Object:
+            return Json::object();
+    }
+    return Json{};
+}
 
 TEST(ToolRegistrySchema, UndeclaredArgumentsAreRejectedByEveryTool) {
     Uuid trackId, assetId;
@@ -419,50 +514,7 @@ TEST(ToolRegistrySchema, UndeclaredArgumentsAreRejectedByEveryTool) {
         // plus one undeclared key must be rejected, naming the offending key.
         Json unknown = Json::object();
         for (const ArgSpec& spec : tool.schema.args()) {
-            if (!spec.required) continue;
-            switch (spec.kind) {
-                case JsonKind::String:
-                    // A declared minimum length is part of "its own required
-                    // arguments": `project.create`'s name and the path arguments
-                    // declare one, so the filler honours it.
-                    unknown.set(
-                        spec.name,
-                        spec.uuid
-                            ? Uuid::generateV4().toString()
-                            : (spec.enumValues.empty()
-                                   ? std::string(
-                                         std::max<std::size_t>(spec.minLength.value_or(1), 1), 'x')
-                                   : spec.enumValues.front()));
-                    break;
-                case JsonKind::Integer:
-                    // Likewise for a declared lower bound (`project.create`'s canvas
-                    // dimensions start at 16 pixels).
-                    unknown.set(spec.name, std::max<std::int64_t>(spec.minInt.value_or(1), 1));
-                    break;
-                case JsonKind::Number:
-                    unknown.set(spec.name, std::max<double>(spec.minNum.value_or(1.0), 1.0));
-                    break;
-                case JsonKind::Bool:
-                    unknown.set(spec.name, true);
-                    break;
-                case JsonKind::Array: {
-                    // As for a string's minimum length, a declared minimum item count is part of
-                    // "its own required arguments": timeline.apply_layout's clipIds declares
-                    // minItems 1, so an empty array is not a valid filling of it. The items are
-                    // UUID strings because every array argument on this surface holds either UUID
-                    // strings or plain strings, and a UUID string satisfies both -- though the
-                    // schema constrains only the count, never the item shape.
-                    Json items = Json::array();
-                    for (std::size_t i = 0; i < spec.minLength.value_or(0); ++i) {
-                        items.push_back(Json(Uuid::generateV4().toString()));
-                    }
-                    unknown.set(spec.name, std::move(items));
-                    break;
-                }
-                case JsonKind::Object:
-                    unknown.set(spec.name, Json::object());
-                    break;
-            }
+            if (spec.required) unknown.set(spec.name, valueForRequiredArgument(spec));
         }
         ASSERT_TRUE(tool.schema.validate(unknown).isOk())
             << tool.name << " rejected its own required arguments";
@@ -503,6 +555,8 @@ TEST(ToolRegistrySchema, IdentifierArgumentsPublishAndEnforceTheUuidFormat) {
         {"timeline.remove_effect", "effectId"},
         {"timeline.reorder_effects", "clipId"},
         {"timeline.set_effect_parameter", "effectId"},
+        {"timeline.set_effect_parameter_keyframes", "clipId"},
+        {"timeline.set_effect_parameter_keyframes", "effectId"},
         {"timeline.edit_curve_point", "clipId"},
         {"timeline.edit_curve_point", "effectId"},
         {"timeline.set_effect_resource", "clipId"},
@@ -557,7 +611,8 @@ TEST(ToolRegistrySchema, ClosedValueSetsArePublished) {
     EXPECT_EQ(enumValues(*effect.find("properties")->find("type")),
               (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform",
                                         "color_grade", "invert_colors", "tone_curve", "lut",
-                                        "denoise", "secondary_grade", "custom"}));
+                                        "denoise", "secondary_grade", "chroma_key", "corner_pin",
+                                        "shape_mask", "custom"}));
 
     // Requirement 8.1: the advertised set must be EXACTLY the core's set. The list above pins
     // the names and their order; this pins the COUNT against the enum itself, so adding an
@@ -670,7 +725,7 @@ TEST(ToolRegistrySchema, PublishedBoundsAreEnforcedByValidate) {
 // handler accepts, and `invert_colors` reaches the project.
 // ---------------------------------------------------------------------------
 
-TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndRejectsUnknownTypes) {
+TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndShapeMaskAndRejectsUnknownTypes) {
     Uuid trackId, assetId;
     ProjectSession session;
     seedSession(session, makeProject(trackId, assetId));
@@ -687,14 +742,26 @@ TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndRejectsUnknownTypes) {
     ASSERT_TRUE(registry.find("timeline.add_effect")->schema.validate(effectArgs).isOk());
     ASSERT_TRUE(registry.invoke("timeline.add_effect", effectArgs).isOk());
 
-    // The effect is on the clip, reported under its published type name.
+    effectArgs.set("type", "shape_mask");
+    effectArgs.set("parameters", Json::object({{"shape", 1.0}, {"feather", 0.25}}));
+    ASSERT_TRUE(registry.find("timeline.add_effect")->schema.validate(effectArgs).isOk());
+    ASSERT_TRUE(registry.invoke("timeline.add_effect", effectArgs).isOk());
+
+    // The effects are on the clip, reported under their published type names.
     const Result<Json> read = registry.invoke("timeline.read", Json::object());
     ASSERT_TRUE(read.isOk());
     const Json& clips = *read.value().find("tracks")->asArray()[0].find("clips");
     ASSERT_EQ(clips.asArray().size(), 1u);
     const Json& effects = *clips.asArray()[0].find("effects");
-    ASSERT_EQ(effects.asArray().size(), 1u);
+    ASSERT_EQ(effects.asArray().size(), 2u);
     EXPECT_EQ(effects.asArray()[0].stringOr("type"), "invert_colors");
+    EXPECT_EQ(effects.asArray()[1].stringOr("type"), "shape_mask");
+    const Json* parameters = effects.asArray()[1].find("parameters");
+    ASSERT_NE(parameters, nullptr);
+    ASSERT_NE(parameters->find("shape"), nullptr);
+    ASSERT_NE(parameters->find("feather"), nullptr);
+    EXPECT_EQ(*parameters->find("shape"), Json(1.0));
+    EXPECT_EQ(*parameters->find("feather"), Json(0.25));
 
     // A type outside the published set is rejected by the schema AND by the
     // handler: an unknown value no longer degrades silently to "custom".
@@ -732,6 +799,90 @@ TEST(ToolRegistrySchema, CrossFieldSourceRangeRuleRemainsHandlerEnforced) {
     const Result<Json> rejected = registry.invoke("timeline.add_clip", inverted);
     ASSERT_TRUE(rejected.isError());
     EXPECT_EQ(rejected.error().code(), ErrorCode::InvalidArgument);
+}
+
+TEST(ToolRegistrySchema, SetKeyframesAcceptsBezierAndHoldOnTheSameTrack) {
+    Uuid trackId, assetId;
+    ProjectSession session;
+    seedSession(session, makeProject(trackId, assetId));
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    const auto added = registry.invoke("timeline.add_clip", addClipArgs(trackId, assetId));
+    ASSERT_TRUE(added.isOk()) << added.error().toString();
+
+    const Json controls = Json::object({{"x1", 0.0}, {"y1", 1.0}, {"x2", 0.0}, {"y2", 1.0}});
+    const Json points = Json::array({
+        Json::object(
+            {{"timeNs", 0}, {"value", 0.0}, {"interpolation", "bezier"}, {"bezier", controls}}),
+        Json::object({{"timeNs", 800'000'000}, {"value", 1.0}, {"interpolation", "hold"}}),
+        Json::object({{"timeNs", 1'000'000'000}, {"value", 0.5}}),
+    });
+    const Json args = Json::object({{"clipId", added.value().stringOr("clipId")},
+                                    {"property", "opacity"},
+                                    {"keyframes", points}});
+    const auto animated = registry.invoke("timeline.set_keyframes", args);
+    ASSERT_TRUE(animated.isOk()) << animated.error().toString();
+    EXPECT_EQ(animated.value().intOr("keyframeCount"), 3);
+
+    const Project snapshot = session.engine().snapshot();
+    const auto& tracks = snapshot.tracks.front().clips.front().keyframes;
+    EXPECT_NEAR(evaluateProperty(tracks, AnimatableProperty::Opacity,
+                                 Duration::fromMilliseconds(100), -1.0),
+                0.875, 1e-9);
+    EXPECT_DOUBLE_EQ(evaluateProperty(tracks, AnimatableProperty::Opacity,
+                                      Duration::fromMilliseconds(900), -1.0),
+                     1.0);
+
+    const auto read = registry.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(read.isOk()) << read.error().toString();
+    const Json* serializedTracks = read.value().find("tracks");
+    ASSERT_NE(serializedTracks, nullptr);
+    ASSERT_EQ(serializedTracks->asArray().size(), 1u);
+    const Json* serializedClips = serializedTracks->asArray().front().find("clips");
+    ASSERT_NE(serializedClips, nullptr);
+    ASSERT_EQ(serializedClips->asArray().size(), 1u);
+    const Json* serializedAnimation = serializedClips->asArray().front().find("keyframes");
+    ASSERT_NE(serializedAnimation, nullptr);
+    Json expectedPoints = points;
+    expectedPoints.asArray().back().set("interpolation", "linear");
+    EXPECT_EQ(
+        *serializedAnimation,
+        Json::array({Json::object({{"property", "opacity"}, {"keyframes", expectedPoints}})}));
+}
+
+TEST(ToolRegistrySchema, SetKeyframesRejectsMalformedInterpolationWithoutEditingTheProject) {
+    Uuid trackId, assetId;
+    ProjectSession session;
+    seedSession(session, makeProject(trackId, assetId));
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    const auto added = registry.invoke("timeline.add_clip", addClipArgs(trackId, assetId));
+    ASSERT_TRUE(added.isOk()) << added.error().toString();
+    const auto undoDepth = session.engine().undoDepth();
+    const Json point = Json::object({{"timeNs", 0}, {"value", 0.5}});
+    const Json nonFinite = Json::object(
+        {{"x1", 0.0}, {"y1", std::numeric_limits<double>::infinity()}, {"x2", 1.0}, {"y2", 1.0}});
+    const Json outOfRange = Json::object({{"x1", 0.0}, {"y1", 0.0}, {"x2", 1.1}, {"y2", 1.0}});
+    const Json incomplete = Json::object({{"x1", 0.0}, {"y1", 0.0}, {"x2", 1.0}});
+    const auto checkInvalid = [&](Json badPoint) {
+        const Json args = Json::object({{"clipId", added.value().stringOr("clipId")},
+                                        {"property", "opacity"},
+                                        {"keyframes", Json::array({point, std::move(badPoint)})}});
+        const auto rejected = registry.invoke("timeline.set_keyframes", args);
+        ASSERT_TRUE(rejected.isError());
+        EXPECT_EQ(rejected.error().code(), ErrorCode::InvalidArgument);
+    };
+    Json badPoint = point;
+    checkInvalid(badPoint.set("interpolation", true));
+    checkInvalid(badPoint.set("interpolation", "bezier"));
+    checkInvalid(badPoint.set("bezier", incomplete));
+    checkInvalid(badPoint.set("bezier", outOfRange));
+    checkInvalid(badPoint.set("bezier", nonFinite));
+    checkInvalid(badPoint.set("interpolation", "hold"));
+    badPoint = point;
+    checkInvalid(badPoint.set("timeNs", 0.5));
+    badPoint = point;
+    checkInvalid(badPoint.set("value", std::numeric_limits<double>::infinity()));
+    EXPECT_EQ(session.engine().undoDepth(), undoDepth);
+    EXPECT_TRUE(session.engine().snapshot().tracks.front().clips.front().keyframes.empty());
 }
 
 // ---------------------------------------------------------------------------

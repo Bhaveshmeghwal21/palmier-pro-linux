@@ -13,22 +13,47 @@
 // part is what makes the feature additive — a clip with no keyframes behaves exactly as before, so
 // nothing that predates this needs to know it exists.
 //
-// Times are TIMELINE positions, not offsets into the clip, and so are independent of the clip's
-// speed: moving a clip does not move its keyframes relative to the cut, and changing its speed does
-// not redistribute them. That is the same convention transitions use, and it keeps a keyframe's
-// meaning ("at this moment in the edit") stable under every operation that does not move the clip.
+// Clip property tracks use timeline positions independent of the clip's speed. Effects can
+// also use a clip or source clock, selected separately for each parameter track.
 
 #ifndef PALMIER_CORE_KEYFRAMES_HPP
 #define PALMIER_CORE_KEYFRAMES_HPP
 
+#include <array>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/Duration.hpp"
 
 namespace palmier {
+
+enum class KeyframeTimeDomain { Timeline, Clip, Source };
+
+inline constexpr std::array<std::pair<KeyframeTimeDomain, std::string_view>, 3>
+    kKeyframeTimeDomains{{
+        {KeyframeTimeDomain::Timeline, "timeline"},
+        {KeyframeTimeDomain::Clip, "clip"},
+        {KeyframeTimeDomain::Source, "source"},
+    }};
+
+[[nodiscard]] constexpr std::string_view keyframeTimeDomainName(KeyframeTimeDomain domain) {
+    for (const auto& [candidate, name] : kKeyframeTimeDomains) {
+        if (candidate == domain) return name;
+    }
+    return "timeline";
+}
+
+[[nodiscard]] constexpr std::optional<KeyframeTimeDomain> parseKeyframeTimeDomain(
+    std::string_view name) {
+    for (const auto& [domain, candidate] : kKeyframeTimeDomains) {
+        if (candidate == name) return domain;
+    }
+    return std::nullopt;
+}
 
 /// A per-clip property that can be animated.
 ///
@@ -62,6 +87,10 @@ enum class Interpolation {
     /// Eased at both ends (smoothstep). What a move usually wants so it does not start and stop
     /// abruptly.
     Smooth,
+    /// Keep the earlier value until the next keyframe.
+    Hold,
+    /// Shape the rate of change with two timing control points.
+    Bezier,
 };
 
 /// The wire name of `interpolation`.
@@ -70,15 +99,31 @@ enum class Interpolation {
 /// The interpolation named by `name`, or nullopt when it names none.
 [[nodiscard]] std::optional<Interpolation> parseInterpolation(std::string_view name);
 
+/// Cubic Bézier handles between fixed endpoints (0, 0) and (1, 1). The x coordinates
+/// are normalized elapsed time. The y coordinates are value progress and may overshoot.
+struct BezierControlPoints {
+    double x1;
+    double y1;
+    double x2;
+    double y2;
+
+    [[nodiscard]] bool isValid() const noexcept;
+    [[nodiscard]] friend bool operator==(const BezierControlPoints&,
+                                         const BezierControlPoints&) = default;
+};
+
 /// One point on an animated property.
 struct Keyframe {
-    /// Timeline position at which the property holds `value`.
+    /// Time at which the property holds `value`, in the track's time domain.
     Duration time{Duration::zero()};
     double value{0.0};
     /// How the value travels from HERE to the next keyframe. Held on the earlier keyframe of each
     /// pair because that is the segment it describes; the last keyframe's setting is unused.
     Interpolation interpolation{Interpolation::Linear};
+    /// Required for Bézier interpolation. Other modes leave this empty.
+    std::optional<BezierControlPoints> bezier{};
 
+    [[nodiscard]] bool hasValidInterpolation() const noexcept;
     [[nodiscard]] friend bool operator==(const Keyframe&, const Keyframe&) = default;
 };
 
@@ -107,6 +152,8 @@ void sortKeyframes(std::vector<Keyframe>& keyframes);
 /// and after the last the last value holds, so a property never jumps to or from an implied zero
 /// outside the keyframed span.
 [[nodiscard]] std::optional<double> evaluateKeyframeTrack(const KeyframeTrack& track,
+                                                          Duration position);
+[[nodiscard]] std::optional<double> evaluateKeyframeTrack(std::span<const Keyframe> keyframes,
                                                           Duration position);
 
 /// The animated value of `property` at `position` among `tracks`, or `fallback` when `property` has

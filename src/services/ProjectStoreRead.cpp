@@ -9,6 +9,8 @@
 
 #include "services/ProjectStoreInternal.hpp"
 
+#include "core/EffectAnimation.hpp"
+
 namespace palmier::services::detail {
 
 [[noreturn]] void fail(std::string message) { throw JsonParseError{std::move(message)}; }
@@ -158,6 +160,37 @@ MediaAssetRef readMediaAssetRef(const JsonValue& v) {
     return ref;
 }
 
+std::vector<Keyframe> readKeyframePoints(const JsonValue& points) {
+    requireArray(points, "a keyframe track's points");
+    std::vector<Keyframe> keyframes;
+    keyframes.reserve(points.array.size());
+    for (const JsonValue& point : points.array) {
+        requireObject(point, "a keyframe");
+        Keyframe frame;
+        frame.time = readDuration(point, "time");
+        frame.value = requireDouble(point, "value");
+        const std::string interpName = requireString(point, "interpolation");
+        std::optional<Interpolation> interp = parseInterpolation(interpName);
+        if (!interp) {
+            fail("keyframe names an unknown interpolation '" + interpName + "'");
+        }
+        frame.interpolation = *interp;
+        if (const JsonValue* bezier = point.find("bezier")) {
+            requireObject(*bezier, "a keyframe's bezier control points");
+            frame.bezier =
+                BezierControlPoints{requireDouble(*bezier, "x1"), requireDouble(*bezier, "y1"),
+                                    requireDouble(*bezier, "x2"), requireDouble(*bezier, "y2")};
+        }
+        if (!frame.hasValidInterpolation()) {
+            fail("'bezier' control points are required for bezier interpolation only, "
+                 "with x coordinates in [0, 1] and finite y coordinates");
+        }
+        keyframes.push_back(frame);
+    }
+    sortKeyframes(keyframes);
+    return keyframes;
+}
+
 Effect readEffect(const JsonValue& v) {
     requireObject(v, "effect");
     Effect fx;
@@ -174,6 +207,27 @@ Effect readEffect(const JsonValue& v) {
     // migrated in. Materialising a "" here would be indistinguishable, but writeEffect
     // omits an empty path, so a load-then-save of an old project must not GAIN the key.
     fx.resourcePath = optionalString(v, "resourcePath", "");
+    if (const JsonValue* tracks = v.find("parameterKeyframes")) {
+        requireObject(*tracks, "parameterKeyframes");
+        for (const auto& [parameter, value] : tracks->members) {
+            EffectParameterTrack track;
+            if (value.isObject()) {
+                const std::string name = requireString(value, "timeDomain");
+                const auto domain = parseKeyframeTimeDomain(name);
+                if (!domain) fail("unknown keyframe time domain '" + name + "'");
+                track.timeDomain = *domain;
+                track.points = readKeyframePoints(requireMember(value, "points"));
+            } else {
+                track.points = readKeyframePoints(value);
+            }
+            if (!validEffectParameterKeyframes(fx.type, parameter, track.points)) {
+                fail("invalid keyframes or unsupported effect parameter '" + parameter + "'");
+            }
+            if (!track.points.empty()) {
+                fx.parameterKeyframes.emplace(parameter, std::move(track));
+            }
+        }
+    }
     return fx;
 }
 
@@ -224,6 +278,12 @@ Clip readClip(const JsonValue& v) {
 
     clip.gain = requireDouble(v, "gain");
     clip.opacity = requireDouble(v, "opacity");
+    if (v.find("blendMode") != nullptr) {
+        const std::string name = requireString(v, "blendMode");
+        const auto mode = parseBlendMode(name);
+        if (!mode) fail("clip names an unknown blend mode '" + name + "'");
+        clip.blendMode = *mode;
+    }
 
     // Schema 1.6, read tolerantly: a 1.0-1.5 document carries neither key and keeps the
     // defaults, which are exactly the behaviour those documents were written under.
@@ -262,22 +322,7 @@ Clip readClip(const JsonValue& v) {
                 fail("keyframe track names an unknown property '" + propertyName + "'");
             }
             track.property = *property;
-            const JsonValue& points = requireMember(entry, "points");
-            requireArray(points, "a keyframe track's points");
-            for (const JsonValue& point : points.array) {
-                requireObject(point, "a keyframe");
-                Keyframe frame;
-                frame.time = readDuration(point, "time");
-                frame.value = requireDouble(point, "value");
-                const std::string interpName = requireString(point, "interpolation");
-                std::optional<Interpolation> interp = parseInterpolation(interpName);
-                if (!interp) {
-                    fail("keyframe names an unknown interpolation '" + interpName + "'");
-                }
-                frame.interpolation = *interp;
-                track.keyframes.push_back(frame);
-            }
-            sortKeyframes(track.keyframes);
+            track.keyframes = readKeyframePoints(requireMember(entry, "points"));
             clip.keyframes.push_back(std::move(track));
         }
     }

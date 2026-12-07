@@ -29,7 +29,8 @@ The method sequence a client must follow, and the one a misconfigured client usu
    even though the handshake succeeded.
 3. **`tools/list`** — returns `result.tools`, each entry carrying `name`, `description` and
    `inputSchema`.
-4. **`tools/call`** — returns `result.content` (a one-element text block) plus `result.isError`.
+4. **`tools/call`** — returns a text block in `result.content` plus `result.isError`. Successful
+   calls also return JSON data in `result.structuredContent`. Visual tools can add an image block.
 
 Every request after `initialize` must carry the `Mcp-Session-Id` header it issued. An unknown
 session identifier is `-32001`; a session that has not completed step 2 is `-32002`; a
@@ -108,12 +109,13 @@ Requirement 3.1 enumerates:
 
 ```
 project.create   project.open   project.save   project.info
-media.import     media.list
+media.import     media.list        media.relink
 timeline.add_track   timeline.remove_track   timeline.export
 ```
 
 A healthy endpoint lists more than nine — the timeline editing tools (`timeline.add_clip`,
-`timeline.delete_clip`, `timeline.move_clip`, `timeline.trim_clip`, `timeline.split_clip`,
+`timeline.delete_clip`, `timeline.move_clip`, `timeline.trim_clip`, `timeline.slip_clip`,
+`timeline.roll_edit`, `timeline.split_clip`,
 `timeline.reorder_clips`, `timeline.read`, `timeline.add_effect`, `timeline.add_transition`,
 `timeline.set_track_muted`) and `edit.undo` / `edit.redo` are registered on the same registry. Those
 nine are the floor, not the whole surface; the complete list with each argument and result field is
@@ -141,6 +143,24 @@ curl -s http://127.0.0.1:19789/mcp \
   -H 'Content-Type: application/json' -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 ```
+
+## Inspecting a timeline frame
+
+With a vision-capable MCP client, call `timeline.capture_frame` with `mode` set to `image` and the
+timeline position in nanoseconds. The desktop editor renders the frame in memory and returns a
+PNG in an MCP image content block. The accompanying text and structured metadata give the
+position, project revision, and image dimensions.
+
+```sh
+curl -s http://127.0.0.1:19789/mcp \
+  -H 'Content-Type: application/json' -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+    "name":"timeline.capture_frame","arguments":{"mode":"image","positionNs":1000000000}}}'
+```
+
+Call `timeline.capture_contact_sheet` with `{"positionsNs":[0,1000000000,2000000000]}` to inspect
+several positions in one image. Its `tiles` metadata gives the timestamp and pixel rectangle of
+each frame in the PNG, in the order requested.
 
 ## When it does not connect
 

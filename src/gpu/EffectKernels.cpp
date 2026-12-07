@@ -539,6 +539,10 @@ std::optional<EffectKernel> kernelForEffectType(EffectType type) noexcept {
             return EffectKernel::Denoise;
         case EffectType::SecondaryGrade:
             return EffectKernel::SecondaryGrade;
+        case EffectType::ChromaKey:
+        case EffectType::CornerPin:
+        case EffectType::ShapeMask:
+            return std::nullopt;  // Runs in the shared software compositor.
         case EffectType::Custom:
             return std::nullopt;  // caller-supplied kernel
     }

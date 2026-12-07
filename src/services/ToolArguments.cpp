@@ -69,6 +69,75 @@ FrameRate frameRateFromFps(double fps) {
 // so the executor (task 15.3) can validate inputs before creating a command.
 // ---------------------------------------------------------------------------
 
+ArgSpec keyframesArg() {
+    return ArgSpec{.name = "keyframes",
+                   .kind = JsonKind::Array,
+                   .required = true,
+                   .description =
+                       "Objects with timeNs and value. Interpolation to the next keyframe can "
+                       "be 'linear' (default), 'smooth', 'hold', or 'bezier'. Only 'bezier' "
+                       "requires a bezier object with x1, y1, x2, y2. The x coordinates must be "
+                       "in [0, 1] and the y coordinates must be finite. An empty array clears "
+                       "the animation."};
+}
+
+Result<std::vector<Keyframe>> requireKeyframes(const Json& in) {
+    const Json* list = in.find("keyframes");
+    if (list == nullptr || !list->isArray()) {
+        return err<std::vector<Keyframe>>(
+            invalidArgument("missing or non-array field 'keyframes'"));
+    }
+    std::vector<Keyframe> keyframes;
+    keyframes.reserve(list->asArray().size());
+    for (const Json& entry : list->asArray()) {
+        if (!entry.isObject()) {
+            return err<std::vector<Keyframe>>(
+                invalidArgument("field 'keyframes' must contain objects"));
+        }
+        const Json* timeNs = entry.find("timeNs");
+        const Json* value = entry.find("value");
+        if (timeNs == nullptr || !timeNs->isInt() || value == nullptr || !value->isNumber() ||
+            !std::isfinite(value->asDouble())) {
+            return err<std::vector<Keyframe>>(
+                invalidArgument("every keyframe needs an integer 'timeNs' and a finite 'value'"));
+        }
+        Keyframe frame;
+        frame.time = Duration::fromNanoseconds(timeNs->asInt());
+        if (frame.time.isNegative()) {
+            return err<std::vector<Keyframe>>(
+                invalidArgument("a keyframe's 'timeNs' must be >= 0"));
+        }
+        frame.value = value->asDouble();
+        if (const Json* mode = entry.find("interpolation")) {
+            const auto interpolation =
+                mode->isString() ? parseInterpolation(mode->asString()) : std::nullopt;
+            if (!interpolation) {
+                return err<std::vector<Keyframe>>(invalidArgument(
+                    "a keyframe's 'interpolation' must be 'linear', 'smooth', 'hold', or "
+                    "'bezier'"));
+            }
+            frame.interpolation = *interpolation;
+        }
+        if (const Json* bezier = entry.find("bezier")) {
+            if (!bezier->isObject()) {
+                return err<std::vector<Keyframe>>(
+                    invalidArgument("a keyframe's 'bezier' must be an object"));
+            }
+            const double invalid = std::numeric_limits<double>::quiet_NaN();
+            frame.bezier = BezierControlPoints{
+                bezier->doubleOr("x1", invalid), bezier->doubleOr("y1", invalid),
+                bezier->doubleOr("x2", invalid), bezier->doubleOr("y2", invalid)};
+        }
+        if (!frame.hasValidInterpolation()) {
+            return err<std::vector<Keyframe>>(invalidArgument(
+                "'bezier' requires numeric x1, y1, x2, and y2 for bezier interpolation only, "
+                "with x coordinates in [0, 1] and finite y coordinates"));
+        }
+        keyframes.push_back(frame);
+    }
+    return ok(std::move(keyframes));
+}
+
 Result<Uuid> requireUuid(const Json& in, std::string_view key) {
     const Json* m = in.find(key);
     if (m == nullptr || !m->isString()) {

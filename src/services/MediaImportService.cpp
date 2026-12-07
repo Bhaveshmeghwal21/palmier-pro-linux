@@ -26,10 +26,12 @@
 #include <future>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "core/MediaAssetRef.hpp"
+#include "core/EditCommand.hpp"
 #include "core/MediaManager.hpp"
 #include "media/ImportValidation.hpp"
 #include "services/ProjectSession.hpp"
@@ -47,6 +49,107 @@ struct TimedOutcome {
     std::string      detail;
     media::MediaInfo info;
 };
+
+// Keep the library and the saved project's asset references in step. Only the
+// path changes on clips, so their ranges and edits survive both directions.
+class RelinkAssetCommand final : public EditCommand {
+public:
+    RelinkAssetCommand(MediaManager& library, Uuid assetId, std::string path)
+        : library_(library), assetId_(assetId), path_(std::move(path)) {}
+
+    std::string_view name() const noexcept override { return "RelinkAsset"; }
+
+    Result<void> apply(Project& project) override {
+        auto asset = library_.asset(assetId_);
+        if (!asset)
+            return err(notFound("media asset " + assetId_.toString() + " is not in the library"));
+
+        priorLibraryPath_ = std::move(asset->sourcePath);
+        priorClipPaths_.clear();
+        auto entry = findAsset(project);
+        priorProjectAsset_.reset();
+        if (entry != project.assets.end()) priorProjectAsset_ = *entry;
+
+        asset->sourcePath = path_;
+        if (entry == project.assets.end()) {
+            project.assets.push_back(std::move(*asset));
+        } else {
+            *entry = std::move(*asset);
+        }
+        for (Track& track : project.tracks) {
+            for (Clip& clip : track.clips) {
+                if (clip.assetRef.assetId != assetId_) continue;
+                priorClipPaths_.emplace(clip.id, std::move(clip.assetRef.sourcePath));
+                clip.assetRef.sourcePath = path_;
+            }
+        }
+        return library_.setAssetSourcePath(assetId_, path_);
+    }
+
+    Result<void> revert(Project& project) override {
+        const auto entry = findAsset(project);
+        if (entry == project.assets.end()) {
+            return err(notFound("relinked asset is absent from the project"));
+        }
+        if (Result<void> restored = library_.setAssetSourcePath(assetId_, priorLibraryPath_);
+            restored.isError()) {
+            return restored;
+        }
+        if (priorProjectAsset_) {
+            *entry = *priorProjectAsset_;
+        } else {
+            project.assets.erase(entry);
+        }
+        for (Track& track : project.tracks) {
+            for (Clip& clip : track.clips) {
+                const auto prior = priorClipPaths_.find(clip.id);
+                if (prior != priorClipPaths_.end()) clip.assetRef.sourcePath = prior->second;
+            }
+        }
+        return ok();
+    }
+
+private:
+    std::vector<MediaAssetRef>::iterator findAsset(Project& project) const {
+        return std::ranges::find(project.assets, assetId_, &MediaAssetRef::assetId);
+    }
+
+    MediaManager& library_;
+    Uuid assetId_;
+    std::string path_;
+    std::string priorLibraryPath_;
+    std::optional<MediaAssetRef> priorProjectAsset_;
+    std::unordered_map<ClipId, std::string> priorClipPaths_;
+};
+
+Result<void> validateReplacement(const Project& project, const Uuid& assetId,
+                                 const media::MediaInfo& info) {
+    for (const Track& track : project.tracks) {
+        const media::MediaStreamInfo* stream = nullptr;
+        if (track.kind == TrackKind::Video) {
+            stream = info.primaryVideoStream();
+        } else if (track.kind == TrackKind::Audio) {
+            stream = info.primaryAudioStream();
+        } else {
+            continue;
+        }
+        for (const Clip& clip : track.clips) {
+            if (clip.assetRef.assetId != assetId) continue;
+            if (stream == nullptr || !stream->isSupported()) {
+                const std::string kind = track.kind == TrackKind::Video ? "video" : "audio";
+                return err(failedPrecondition("replacement needs a decodable " + kind +
+                                              " stream for clip " + clip.id.toString()));
+            }
+            const Duration duration =
+                stream->duration.isPositive() ? stream->duration : info.duration;
+            if (duration.isPositive() && clip.sourceOut > duration) {
+                return err(outOfRange("replacement is too short for the source out-point of clip " +
+                                      clip.id.toString()));
+            }
+        }
+    }
+    return ok();
+}
 
 /// The label to show for one stream's codec: the stable media-level name when the
 /// codec is recognized, otherwise the raw decoder name the backend reported.
@@ -258,7 +361,9 @@ MediaImportService::MediaImportService(ProjectSession* session, media::MediaProb
       backend_(std::move(backend)),
       timeout_(options.timeout),
       accessCheck_(options.accessCheck ? std::move(options.accessCheck) : filesystemAccessCheck()),
-      decodeCheck_(std::move(options.decodeCheck)) {}
+      decodeCheck_(std::move(options.decodeCheck)),
+      relinkDecodeCheck_(options.relinkDecodeCheck ? std::move(options.relinkDecodeCheck)
+                                                   : decodeCheck_) {}
 
 // ---------------------------------------------------------------------------
 // Path resolution and duplicate lookup
@@ -297,10 +402,10 @@ std::optional<Uuid> MediaImportService::registeredAsset(
 // ---------------------------------------------------------------------------
 
 Error MediaImportService::makeRejection(ImportFailure failure, const std::filesystem::path& path,
-                                       const std::string& detail) {
+                                        const std::string& detail, std::string_view operation) {
     lastFailure_ = failure;
-    std::string message = "cannot import '" + path.string() + "': " +
-                          std::string(describeImportFailure(failure));
+    std::string message = "cannot " + std::string(operation) + " '" + path.string() +
+                          "': " + std::string(describeImportFailure(failure));
     if (!detail.empty()) {
         message += " (" + detail + ")";
     }
@@ -333,11 +438,12 @@ ImportedAsset MediaImportService::describe(const Uuid& assetId,
 }
 
 Result<MediaImportService::ProbeOutcome> MediaImportService::probeAndValidate(
-    const std::filesystem::path& resolved) {
+    const std::filesystem::path& resolved, const DecodeCheck& decodeCheck,
+    std::string_view operation) {
     // Copies only: the worker must be safe to abandon when the deadline expires.
     const PathAccessCheck access = accessCheck_;
     const media::MediaProbeBackend backend = backend_;
-    const DecodeCheck decode = decodeCheck_;
+    const DecodeCheck decode = decodeCheck;
     const std::filesystem::path path = resolved;
 
     auto section = [access, backend, decode, path]() { return runTimedSection(path, access, backend, decode); };
@@ -356,16 +462,17 @@ Result<MediaImportService::ProbeOutcome> MediaImportService::probeAndValidate(
             // touches (including the packaged task holding the result), so
             // detaching it cannot dangle.
             worker.detach();
-            return err<ProbeOutcome>(makeRejection(ImportFailure::TimedOut, resolved,
-                                                   "limit " + std::to_string(timeout_.count()) +
-                                                       " ms"));
+            return err<ProbeOutcome>(
+                makeRejection(ImportFailure::TimedOut, resolved,
+                              "limit " + std::to_string(timeout_.count()) + " ms", operation));
         }
         worker.join();
         outcome = pending.get();
     }
 
     if (outcome.failure != ImportFailure::None) {
-        return err<ProbeOutcome>(makeRejection(outcome.failure, resolved, outcome.detail));
+        return err<ProbeOutcome>(
+            makeRejection(outcome.failure, resolved, outcome.detail, operation));
     }
     return ProbeOutcome{std::move(outcome.info)};
 }
@@ -387,7 +494,8 @@ Result<ImportedAsset> MediaImportService::import(const std::filesystem::path& pa
     // asset that is already registered and adds no entry.
     if (const std::optional<Uuid> existing = registeredAsset(resolved)) {
         lastFailure_ = ImportFailure::None;
-        if (const auto cached = imported_.find(key); cached != imported_.end()) {
+        if (const auto cached = imported_.find(key);
+            cached != imported_.end() && cached->second.assetId == *existing) {
             ImportedAsset asset = cached->second;
             asset.duplicate = true;
             return asset;
@@ -405,7 +513,7 @@ Result<ImportedAsset> MediaImportService::import(const std::filesystem::path& pa
     // 2.9 — pending for exactly the probe + validate + register window.
     const PendingMark mark(*this, key);
 
-    Result<ProbeOutcome> probed = probeAndValidate(resolved);
+    Result<ProbeOutcome> probed = probeAndValidate(resolved, decodeCheck_);
     if (probed.isError()) {
         return err<ImportedAsset>(std::move(probed).error());
     }
@@ -427,6 +535,55 @@ Result<ImportedAsset> MediaImportService::import(const std::filesystem::path& pa
     session_->markModified();
 
     lastFailure_ = ImportFailure::None;
+    return asset;
+}
+
+Result<ImportedAsset> MediaImportService::relink(const Uuid& assetId,
+                                                 const std::filesystem::path& path) {
+    constexpr std::string_view operation = "relink";
+    lastFailure_ = ImportFailure::None;
+    if (session_ == nullptr) {
+        return err<ImportedAsset>(makeRejection(ImportFailure::NoProjectOpen, path, {}, operation));
+    }
+    if (path.empty()) {
+        return err<ImportedAsset>(makeRejection(ImportFailure::EmptyPath, path, {}, operation));
+    }
+    MediaManager& library = session_->mediaLibrary();
+    const auto current = library.asset(assetId);
+    if (!current) {
+        return err<ImportedAsset>(
+            notFound("media asset " + assetId.toString() + " is not in the library"));
+    }
+
+    const std::filesystem::path resolved = resolvePath(path);
+    const std::string key = resolved.generic_string();
+    if (const auto existing = registeredAsset(resolved); existing && *existing != assetId) {
+        return err<ImportedAsset>(
+            makeError(ErrorCode::AlreadyExists, "replacement path '" + resolved.string() +
+                                                    "' is already registered to asset " +
+                                                    existing->toString()));
+    }
+
+    const PendingMark mark(*this, key);
+    Result<ProbeOutcome> probed = probeAndValidate(resolved, relinkDecodeCheck_, operation);
+    if (probed.isError()) return err<ImportedAsset>(std::move(probed).error());
+    const media::MediaInfo& info = probed.value().info;
+
+    TimelineEngine& engine = session_->engine();
+    if (Result<void> compatible = validateReplacement(engine.snapshot(), assetId, info);
+        compatible.isError()) {
+        return err<ImportedAsset>(makeError(
+            compatible.error().code(),
+            "cannot relink '" + resolved.string() + "': " + compatible.error().message()));
+    }
+
+    ImportedAsset asset = describe(assetId, resolved, info);
+    if (current->sourcePath != resolved.string()) {
+        const CommandResult changed =
+            engine.apply(std::make_unique<RelinkAssetCommand>(library, assetId, resolved.string()));
+        if (changed.isError()) return err<ImportedAsset>(changed.error());
+    }
+    imported_[key] = asset;
     return asset;
 }
 

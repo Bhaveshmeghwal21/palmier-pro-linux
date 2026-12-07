@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/EditCommandSupport.hpp"
+#include "core/EffectAnimation.hpp"
 #include "core/Error.hpp"
 #include "core/Project.hpp"
 #include "core/Track.hpp"
@@ -121,6 +122,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
     priorFadeIn_ = clip.fadeIn;
     priorFadeOut_ = clip.fadeOut;
     priorSpeed_ = clip.speed;
+    priorBlendMode_ = clip.blendMode;
     captured_ = true;
 
     if (properties_.opacity.has_value()) clip.opacity = *properties_.opacity;
@@ -140,6 +142,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
     if (properties_.fadeIn.has_value()) clip.fadeIn = *properties_.fadeIn;
     if (properties_.fadeOut.has_value()) clip.fadeOut = *properties_.fadeOut;
     if (properties_.speed.has_value()) clip.speed = *properties_.speed;
+    if (properties_.blendMode.has_value()) clip.blendMode = *properties_.blendMode;
 
     // A slower speed makes the clip LONGER -- duration() is the source span divided by speed -- so
     // it can push the clip past the one after it. Refused rather than applied, for the same reason
@@ -155,6 +158,7 @@ Result<void> SetClipPropertiesCommand::apply(Project& project) {
         clip.fadeIn = priorFadeIn_;
         clip.fadeOut = priorFadeOut_;
         clip.speed = priorSpeed_;
+        clip.blendMode = priorBlendMode_;
         captured_ = false;  // the apply did not take, so a later revert must be refused
         return err(failedPrecondition("SetClipProperties: speed " +
                                       std::to_string(*properties_.speed) + " would lengthen clip " +
@@ -179,6 +183,7 @@ Result<void> SetClipPropertiesCommand::revert(Project& project) {
     clip.fadeIn = priorFadeIn_;
     clip.fadeOut = priorFadeOut_;
     clip.speed = priorSpeed_;
+    clip.blendMode = priorBlendMode_;
     return ok();
 }
 
@@ -196,6 +201,11 @@ Result<void> SetKeyframesCommand::apply(Project& project) {
     std::optional<ClipLocation> loc = findClip(project, clipId_);
     if (!loc) {
         return err(notFound("SetKeyframes: clip " + idLabel(clipId_) + " not found"));
+    }
+    if (std::any_of(keyframes_.begin(), keyframes_.end(),
+                    [](const Keyframe& frame) { return !frame.hasValidInterpolation(); })) {
+        return err(
+            invalidArgument("SetKeyframes: invalid Bézier control points for interpolation"));
     }
     Clip& clip = loc->track->clips[loc->index];
 
@@ -408,6 +418,61 @@ Result<void> ReorderEffectsCommand::revert(Project& project) {
         return err(notFound("ReorderEffectsCommand: clip " + idLabel(clipId_) + " not found"));
     }
     loc->track->clips[loc->index].effects = priorEffects_;
+    return ok();
+}
+
+// ===========================================================================
+// SetEffectParameterKeyframesCommand
+// ===========================================================================
+
+SetEffectParameterKeyframesCommand::SetEffectParameterKeyframesCommand(ClipId clipId, Uuid effectId,
+                                                                       std::string parameter,
+                                                                       EffectParameterTrack track)
+    : clipId_(clipId),
+      effectId_(effectId),
+      parameter_(std::move(parameter)),
+      track_(std::move(track)) {
+    sortKeyframes(track_.points);
+}
+
+Result<void> SetEffectParameterKeyframesCommand::apply(Project& project) {
+    const auto found =
+        findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
+    if (!found) return err(found.error());
+    Effect& effect = *found.value();
+    if (!validEffectParameterKeyframes(effect.type, parameter_, track_.points)) {
+        return err(invalidArgument("SetEffectParameterKeyframesCommand: invalid keyframes or "
+                                   "unsupported effect parameter '" +
+                                   parameter_ + "'"));
+    }
+    auto& tracks = effect.parameterKeyframes;
+    if (const auto prior = tracks.find(parameter_); prior != tracks.end()) {
+        prior_ = prior->second;
+    } else {
+        prior_.reset();
+    }
+    if (track_.points.empty()) {
+        tracks.erase(parameter_);
+    } else {
+        tracks[parameter_] = track_;
+    }
+    captured_ = true;
+    return ok();
+}
+
+Result<void> SetEffectParameterKeyframesCommand::revert(Project& project) {
+    if (!captured_) {
+        return err(failedPrecondition("SetEffectParameterKeyframes: revert before apply"));
+    }
+    const auto found =
+        findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
+    if (!found) return err(found.error());
+    auto& tracks = found.value()->parameterKeyframes;
+    if (!prior_) {
+        tracks.erase(parameter_);
+    } else {
+        tracks[parameter_] = *prior_;
+    }
     return ok();
 }
 

@@ -150,8 +150,33 @@ TEST(DecoderClipFrameProvider, ReleaseAllRetiresEveryResidentDecoder) {
     provider.releaseAll();
     EXPECT_EQ(provider.residentDecoderCount(), 0u);
     EXPECT_GE(teardown.acceptedCount(), 1u);
-    ASSERT_TRUE(teardown.drainFor(std::chrono::duration_cast<std::chrono::milliseconds>(
-        kWaitCeiling)));
+    ASSERT_TRUE(
+        teardown.drainFor(std::chrono::duration_cast<std::chrono::milliseconds>(kWaitCeiling)));
+}
+
+TEST(DecoderClipFrameProvider, SourcePathChangeReopensTheDecoderForTheSameAsset) {
+    Fixture fx;
+    SyntheticAsset replacement = fx.asset;
+    replacement.path += "-replacement";
+    replacement.salt += 100;
+    DecoderTeardownQueue teardown;
+    DecoderClipFrameProvider provider(
+        teardown, syntheticFactory({fx.asset, replacement}, fx.counters), unitOptions());
+    Clip clip = fx.clipAt(0, 4);
+
+    auto original = provider.frameFor(clip, Duration::zero());
+    ASSERT_TRUE(original.isOk()) << original.error().toString();
+    EXPECT_TRUE(framesEqual(original.value(), syntheticPixels(fx.asset, 0)));
+
+    clip.assetRef.sourcePath = replacement.path;
+    auto relinked = provider.frameFor(clip, Duration::zero());
+    ASSERT_TRUE(relinked.isOk()) << relinked.error().toString();
+    EXPECT_TRUE(framesEqual(relinked.value(), syntheticPixels(replacement, 0)));
+
+    clip.assetRef.sourcePath = fx.asset.path;
+    auto restored = provider.frameFor(clip, Duration::zero());
+    ASSERT_TRUE(restored.isOk()) << restored.error().toString();
+    EXPECT_TRUE(framesEqual(restored.value(), syntheticPixels(fx.asset, 0)));
 }
 TEST(DecoderClipFrameProvider, DecodeFailureIsReturnedAsAnErrorNamingTheAssetAndNoFrameIsPresented) {
     const Uuid  assetId = Uuid::generateV4();
@@ -163,7 +188,7 @@ TEST(DecoderClipFrameProvider, DecodeFailureIsReturnedAsAnErrorNamingTheAssetAnd
         return std::unique_ptr<IDecodeBackend>(std::make_unique<FailingBackend>(0));
     };
 
-    DecoderTeardownQueue     teardown;
+    DecoderTeardownQueue teardown;
     DecoderClipFrameProvider provider(teardown, factory, unitOptions());
 
     Clip clip;
