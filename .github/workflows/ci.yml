@@ -1148,7 +1148,7 @@ jobs:
           media='AudioOnlyAssetTest|AudioGraph|AudioEngine|DecoderClipFrameProvider|MediaToolsTest|MediaRelinkToolsTest'
           tools='McpProtocolToolsCall|McpToolExecutor|SubtitleImportTools|CaptureContactSheet'
           qt='QtMainThreadInvokerTest|FramePreviewEncoder'
-          ctest --test-dir build-pkg --output-on-failure --no-tests=error \
+          xvfb-run -a ctest --test-dir build-pkg --output-on-failure --no-tests=error \
             -R "^(${editing}|${effects}|${media}|${tools}|${qt})\."
           cmake -S . -B build-pkg -DPALMIER_BUILD_TESTS=OFF
 
