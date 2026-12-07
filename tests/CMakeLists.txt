@@ -2529,6 +2529,7 @@ palmier_register_test(palmier_ui_preview_playback_tests)
 if(TARGET Qt6::Widgets)
     add_executable(palmier_ui_shell_tests
         ui/image_encoder_test.cpp
+        ui/qt_main_thread_invoker_test.cpp
         ui/shell_layout_property_test.cpp
         ui/shell_unit_test.cpp)
     target_include_directories(palmier_ui_shell_tests PRIVATE
@@ -2536,6 +2537,7 @@ if(TARGET Qt6::Widgets)
     set_target_properties(palmier_ui_shell_tests PROPERTIES AUTOMOC ON)
     target_compile_definitions(palmier_ui_shell_tests PRIVATE PALMIER_HAVE_QT=1)
     target_link_libraries(palmier_ui_shell_tests PRIVATE
+        Palmier::app_qt_dispatch
         Palmier::core
         Palmier::services
         Palmier::ui_shell
