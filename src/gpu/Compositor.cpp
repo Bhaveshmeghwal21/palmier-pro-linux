@@ -19,6 +19,7 @@
 #include <cstring>
 #include <utility>
 
+#include "core/EffectAnimation.hpp"
 #include "core/ToneCurve.hpp"
 #include "gpu/CubeLut.hpp"
 #include "gpu/LutCache.hpp"
@@ -709,6 +710,9 @@ void applyFullEffect(const Effect& effect, std::uint8_t* rgba, std::uint32_t wid
         case EffectType::CornerPin:
             detail::applyCornerPin(effect, rgba, width, height);
             break;
+        case EffectType::ShapeMask:
+            detail::applyShapeMask(rgba, width, height, shapeMaskValues(effect.parameters));
+            break;
         case EffectType::Custom:
             // A Custom effect's behavior comes entirely from a caller-registered
             // kernel/hook; there is no built-in reference transform for it.
@@ -959,7 +963,12 @@ Result<RenderedFrame> Compositor::renderAt(const Project& project, Duration posi
         // Apply the clip's per-clip effects (design "dispatchEffectKernel"),
         // here via the software reference hook.
         for (const Effect& effect : layer.clip->effects) {
-            effectFn_(effect, frame.rgba.data(), frame.width, frame.height);
+            if (effect.parameterKeyframes.empty()) {
+                effectFn_(effect, frame.rgba.data(), frame.width, frame.height);
+            } else {
+                effectFn_(evaluateEffect(effect, position), frame.rgba.data(), frame.width,
+                          frame.height);
+            }
         }
 
         // Alpha-composite onto the target according to this layer's placement (its opacity,

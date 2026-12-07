@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -127,6 +128,8 @@ void sortKeyframes(std::vector<Keyframe>& keyframes);
 /// and after the last the last value holds, so a property never jumps to or from an implied zero
 /// outside the keyframed span.
 [[nodiscard]] std::optional<double> evaluateKeyframeTrack(const KeyframeTrack& track,
+                                                          Duration position);
+[[nodiscard]] std::optional<double> evaluateKeyframeTrack(std::span<const Keyframe> keyframes,
                                                           Duration position);
 
 /// The animated value of `property` at `position` among `tracks`, or `fallback` when `property` has

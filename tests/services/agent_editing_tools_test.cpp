@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "services/ProjectSession.hpp"
+#include "services/ProjectStore.hpp"
 #include "services/ToolRegistry.hpp"
 
 namespace palmier::services {
@@ -52,6 +53,79 @@ TEST(AgentTimelineRead, LimitsClipsToARequestedRangeWithoutChangingCoordinates) 
     EXPECT_EQ(clips[0].intOr("timelineStartNs"), 1'000'000'000);
     EXPECT_EQ(clips[0].intOr("durationNs"), 2'000'000'000);
     EXPECT_EQ(output.intOr("durationNs"), 3'000'000'000);
+}
+
+TEST(AgentEffectAnimation, BatchReadAndSaveRoundTripAnEditableParameterTrack) {
+    ProjectSession session;
+    Project project = session.engine().snapshot();
+    project.version = SchemaVersion{1, 10};
+    Track track;
+    track.id = Uuid::generateV4();
+    const Uuid assetId = Uuid::generateV4();
+    project.assets.emplace_back(assetId, "/media/fixture.mp4");
+    Clip clip;
+    clip.id = Uuid::generateV4();
+    clip.assetRef = project.assets.front();
+    clip.sourceOut = Duration::fromSeconds(3.0);
+    clip.effects.push_back(Effect::brightness(0.25));
+    const std::string effectId = clip.effects.front().id.toString();
+    track.clips.push_back(clip);
+    project.tracks.push_back(std::move(track));
+    ASSERT_TRUE(session.engine().reset(std::move(project)).isOk());
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    constexpr auto kTool = "timeline.set_effect_parameter_keyframes";
+
+    const Json first = Json::object(
+        {{"timeNs", std::int64_t{0}},
+         {"value", 0.125},
+         {"interpolation", "bezier"},
+         {"bezier", Json::object({{"x1", 0.25}, {"y1", 0.0}, {"x2", 0.75}, {"y2", 1.0}})}});
+    const Json last = Json::object(
+        {{"timeNs", std::int64_t{2'000'000'000}}, {"value", 0.75}, {"interpolation", "linear"}});
+    const Json points = Json::array({first, last});
+    Json args = Json::object({{"clipId", clip.id.toString()},
+                              {"effectId", effectId},
+                              {"parameter", "amount"},
+                              {"keyframes", Json::array({last, first, last})}});
+
+    const auto initial = registry.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(initial.isOk());
+    const Json batch = Json::object({{"expectedRevision", initial.value().intOr("revision")},
+                                     {"edits", Json::array({batchEdit(kTool, args)})}});
+    const auto applied = registry.invoke("edit.apply_batch", batch);
+    ASSERT_TRUE(applied.isOk()) << applied.error().message();
+    EXPECT_EQ(applied.value().find("results")->asArray().at(0).intOr("keyframeCount"), 2);
+
+    const auto read = registry.invoke("timeline.read", Json::object());
+    ASSERT_TRUE(read.isOk());
+    const auto& renderedClip =
+        read.value().find("tracks")->asArray().at(0).find("clips")->asArray().at(0);
+    const auto& effect = renderedClip.find("effects")->asArray().at(0);
+    EXPECT_EQ(effect.find("animatableParameters")->asArray().at(1).asString(), "amount");
+    EXPECT_EQ(*effect.find("parameterKeyframes")->find("amount"), points);
+    EXPECT_DOUBLE_EQ(effect.find("parameters")->doubleOr("amount"), 0.25);
+
+    const auto snapshot = session.engine().snapshot();
+    const std::string document = serializeProject(snapshot);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    EXPECT_EQ(loaded.value().version, (SchemaVersion{1, 11}));
+    EXPECT_EQ(loaded.value().tracks[0].clips[0].effects[0].parameterKeyframes,
+              snapshot.tracks[0].clips[0].effects[0].parameterKeyframes);
+
+    args.set("parameter", "unsupported");
+    EXPECT_TRUE(registry.invoke(kTool, args).isError());
+    EXPECT_EQ(serializeProject(session.engine().snapshot()), document);
+    args.set("parameter", "amount");
+    args.set("keyframes", Json::array());
+    ASSERT_TRUE(registry.invoke(kTool, args).isOk());
+    EXPECT_TRUE(
+        session.engine().snapshot().tracks[0].clips[0].effects[0].parameterKeyframes.empty());
+    EXPECT_TRUE(session.engine().undo().changed());
+    EXPECT_EQ(serializeProject(session.engine().snapshot()), document);
+    EXPECT_TRUE(session.engine().undo().changed());
+    EXPECT_TRUE(
+        session.engine().snapshot().tracks[0].clips[0].effects[0].parameterKeyframes.empty());
 }
 
 TEST(AgentEditBatch, CommitsOnceAndOneUndoRevertsAllEdits) {

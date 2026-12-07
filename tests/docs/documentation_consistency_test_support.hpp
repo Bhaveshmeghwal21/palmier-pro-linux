@@ -279,6 +279,12 @@ public:
                                  {"height", std::int64_t{180}},
                                  {"tiles", Json::array()}});
         };
+        hooks.trackPoint = [](const Project& project, const services::PointTrackRequest& request) {
+            return services::PointTrack{project.canvas,
+                                        request.positions.front(),
+                                        {{request.positions.front(), request.seed, 1.0},
+                                         {request.positions.back(), std::nullopt, 0.0}}};
+        };
         registry_ = services::buildDefaultToolRegistry(session_, std::move(hooks));
     }
 
@@ -585,6 +591,12 @@ private:
     setParameter.set("parameter", std::string{"amount"});
     setParameter.set("value", 0.4);
     observer.run("timeline.set_effect_parameter", setParameter);
+    services::Json animateParameter = object();
+    animateParameter.set("clipId", secondClip);
+    animateParameter.set("effectId", firstEffectId);
+    animateParameter.set("parameter", std::string{"amount"});
+    animateParameter.set("keyframes", services::Json::array());
+    observer.run("timeline.set_effect_parameter_keyframes", animateParameter);
 
     // A tone-curve control point on the same effect (monitoring-and-grading
     // Requirement 5.7). Only "add" is exercised here: the observer's job is to record
@@ -721,6 +733,9 @@ private:
     observer.run("timeline.capture_frame", captureFrame);
     observer.run("timeline.capture_contact_sheet",
                  with("positionsNs", services::Json::array({std::int64_t{0}, kSecond})));
+    observer.run("timeline.track_point",
+                 services::Json::object(
+                     {{"positionsNs", services::Json::array({0, kSecond})}, {"x", 25}, {"y", 25}}));
 
     observer.run("timeline.delete_clip", with("clipId", services::Json(secondClip)));
     observer.run("edit.undo", object());

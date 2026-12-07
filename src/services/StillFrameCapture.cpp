@@ -8,14 +8,15 @@
 #include <cmath>
 
 namespace palmier::services {
-namespace {
 
-Result<gpu::RenderedFrame> renderFrame(gpu::Compositor& compositor, const Project& project,
-                                       Duration position) {
+Result<gpu::RenderedFrame> renderTimelineFrame(gpu::Compositor& compositor, const Project& project,
+                                               Duration position) {
     return compositor.renderAt(
         project, position,
         gpu::RenderTarget::forCanvas(project.canvas, gpu::RgbaColor::opaqueBlack()));
 }
+
+namespace {
 
 Result<EncodedFramePreview> encodePreview(const std::uint8_t* pixels, std::uint32_t width,
                                           std::uint32_t height,
@@ -63,7 +64,7 @@ void scaleTileBounds(ContactSheetTile& tile, Resolution sheet, const EncodedFram
 
 Result<void> captureFrame(gpu::Compositor& compositor, const Project& project, Duration position,
                           const std::filesystem::path& path, const ImageEncoder& encoder) {
-    Result<gpu::RenderedFrame> rendered = renderFrame(compositor, project, position);
+    Result<gpu::RenderedFrame> rendered = renderTimelineFrame(compositor, project, position);
     if (rendered.isError()) {
         return err(std::move(rendered).error());
     }
@@ -80,7 +81,7 @@ Result<EncodedFramePreview> captureFramePreview(gpu::Compositor& compositor, con
         return err<EncodedFramePreview>(unsupported("no frame preview encoder is configured"));
     }
 
-    Result<gpu::RenderedFrame> rendered = renderFrame(compositor, project, position);
+    Result<gpu::RenderedFrame> rendered = renderTimelineFrame(compositor, project, position);
     if (rendered.isError()) {
         return err<EncodedFramePreview>(std::move(rendered).error());
     }
@@ -130,7 +131,7 @@ Result<EncodedContactSheet> captureFrameContactSheet(gpu::Compositor& compositor
     for (auto i = 0u; i < positions.size(); ++i) {
         const ContactSheetTile tile{positions[i], (i % columns) * (tileWidth + gap),
                                     (i / columns) * (tileHeight + gap), tileWidth, tileHeight};
-        auto rendered = renderFrame(compositor, project, tile.position);
+        auto rendered = renderTimelineFrame(compositor, project, tile.position);
         if (rendered.isError()) return err<EncodedContactSheet>(std::move(rendered).error());
         placeTile(rendered.value(), pixels, sheet.width, tile);
         tiles.push_back(tile);

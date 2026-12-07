@@ -123,6 +123,10 @@ Each `clips` entry: `id`, `assetId`, `sourcePath` (strings), `timelineStartNs`, 
 `textStyle` with its text, font, color, alignment and position.
 
 Each `effects` entry: `id` (string), `type` (string), `parameters` (object of name → number).
+Its `animatableParameters` array lists numeric controls accepted by
+`timeline.set_effect_parameter_keyframes`. Its `parameterKeyframes` object maps each animated
+parameter to an array of points in the same format accepted by that tool. The object is empty
+when the effect has no animation.
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).
 
 Each `keyframes` entry contains a `property` and an array of `keyframes`. Supply those fields
@@ -631,7 +635,7 @@ Append an effect to a clip's effect chain.
 | Argument | Type | Required | Accepted values |
 |---|---|---|---|
 | `clipId` | string *uuid* | **yes** | |
-| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `corner_pin`, `custom` |
+| `type` | string | **yes** | `brightness`, `contrast`, `blur`, `crop_transform`, `color_grade`, `invert_colors`, `tone_curve`, `lut`, `denoise`, `secondary_grade`, `chroma_key`, `corner_pin`, `shape_mask`, `custom` |
 | `parameters` | object | no | named numeric effect parameters; non-numeric members are ignored |
 
 An unknown `type` is rejected rather than silently becoming `custom`.
@@ -682,6 +686,11 @@ Intermediate levels blend the input and processed RGBA layer.
 | | `topRightX` `topRightY` | 1.0, 0.0 | Upper-right corner. |
 | | `bottomRightX` `bottomRightY` | 1.0, 1.0 | Lower-right corner. |
 | | `bottomLeftX` `bottomLeftY` | 0.0, 1.0 | Lower-left corner. The area outside the quadrilateral is transparent. |
+| `shape_mask` | `shape` | 0.0 | Rectangle below 0.5, ellipse from 0.5 upward. |
+| | `centerX` `centerY` | 0.5, 0.5 | Center measured from the upper-left of the clip frame. Each coordinate is clamped to 0–1. |
+| | `width` `height` | 1.0, 1.0 | Fractions of the clip frame's width and height, clamped to 0–1. A zero dimension produces an empty mask. |
+| | `feather` | 0.0 | Width of the transition centered on the edge, as a fraction of the shorter clip-frame dimension. Clamped to 0–1. |
+| | `invert` | 0.0 | Values from 0.5 upward reverse the mask coverage. |
 | `custom` | *(any)* | | Carries parameters for a kernel this build does not implement. |
 
 There is no `temperature`, `tint`, `scale`, `rotation` or `opacity` among these. Clip opacity is
@@ -689,6 +698,9 @@ a property of the clip, set by `timeline.add_clip` or `timeline.set_clip_propert
 
 `corner_pin` expects four convex corners in clockwise order. The effect passes the layer
 through at its original shape when the corners cross or collapse.
+
+`shape_mask` multiplies the clip's existing alpha by the mask coverage. The default rectangle
+covers the whole clip frame. Add Shape Mask in the Inspector to edit these settings on a clip.
 
 #### `denoise` is not `blur`
 
@@ -805,6 +817,27 @@ that did not previously exist on the effect is created; undoing removes it entir
 leaving it at `0`.
 
 Result: `clipId` (string), `effectId` (string), *(command result)*.
+
+## `timeline.set_effect_parameter_keyframes`
+
+Replace or clear one named effect parameter's animation. The timeline preview and export evaluate
+the same track, and the edit is undoable, including inside `edit.apply_batch`.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `clipId` | string *uuid* | **yes** | |
+| `effectId` | string *uuid* | **yes** | |
+| `parameter` | string | **yes** | One of the effect's `animatableParameters` in `timeline.read`. |
+| `keyframes` | array | **yes** | Objects with integer `timeNs` ≥ 0, numeric `value`, optional `interpolation`, and `bezier` for Bézier segments. An empty array clears the track. |
+
+Times are absolute timeline positions. Points stay at those positions if the clip moves.
+The point format and interpolation modes are the same as in `timeline.set_keyframes`.
+The most recent entry at a duplicate time wins. Before the first point and after the last point
+the closest value holds. Clearing the track restores the effect's static parameter or default.
+Project files that use effect parameter tracks require schema 1.11.
+
+Result: `clipId` (string), `effectId` (string), `parameter` (string), `keyframeCount` (integer),
+*(command result)*.
 
 ## `timeline.edit_curve_point`
 
@@ -1185,6 +1218,39 @@ aspect ratio. The sheet fits within a 640-pixel longest edge and a 512 KiB PNG.
 
 Each tile contains `positionNs`, `x`, `y`, `width`, and `height`. Tile coordinates are measured in
 encoded image pixels from the top-left corner of the PNG.
+
+## `timeline.track_point`
+
+Follow a visible point through the composited timeline. The tool renders the requested timestamps
+from one project revision and looks for the seed's luminance pattern near the last successful match.
+Coordinates use integer columns and rows of the full project canvas, with `(0, 0)` at the top left.
+When seeding from a scaled frame preview, scale the coordinates to the canvas dimensions first.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–24 strictly increasing non-negative integer nanosecond positions. The first position is the seed frame. |
+| `x` | integer | **yes** | Seed column in canvas pixels. The full patch must fit on the canvas. |
+| `y` | integer | **yes** | Seed row in canvas pixels. The full patch must fit on the canvas. |
+| `patchRadius` | integer | no | 2–10 canvas pixels. Defaults to 6. The square patch is `2 * patchRadius + 1` pixels wide. |
+| `searchRadius` | integer | no | 1–48 canvas pixels on each axis, measured from the last match. Defaults to 24. |
+
+Choose a textured seed with a distinctive surrounding pattern. The tool returns an error when the
+seed lacks texture or a frame fails to render. Use timestamps close enough together that the feature
+stays in the search window. Tracking estimates translation at integer-pixel precision.
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the samples |
+| `width` | integer | Full canvas width in pixels |
+| `height` | integer | Full canvas height in pixels |
+| `trackedThroughNs` | integer | Last successfully located timestamp, or the seed timestamp if the next sample was lost |
+| `samples` | array | One entry per requested timestamp, in request order |
+
+Each sample contains `positionNs`, `x`, `y`, `confidence`, and `lost`. The seed has confidence 1.
+For subsequent matches, the score ranges from 0 to 1 based on pattern similarity and how clearly the
+best match outranks competing locations. A weak or ambiguous match has `lost` set to `true` and
+null coordinates. Later samples are marked lost with confidence 0. The tool leaves the project
+revision and undo history intact.
 
 ## `timeline.export`
 

@@ -20,15 +20,27 @@ using namespace palmier::services::detail;  // NOLINT(google-build-using-namespa
 namespace {
 
 SchemaVersion versionForSave(const Project& project) {
-    constexpr SchemaVersion kBlendModeVersion{1, 10};
-    if (project.version.major == kBlendModeVersion.major && project.version < kBlendModeVersion &&
-        std::ranges::any_of(project.tracks, [](const Track& track) {
-            return std::ranges::any_of(
-                track.clips, [](const Clip& clip) { return clip.blendMode != BlendMode::Normal; });
-        })) {
-        return kBlendModeVersion;
+    constexpr SchemaVersion kEffectAnimationVersion{1, 11};
+    if (project.version.major != kEffectAnimationVersion.major ||
+        project.version >= kEffectAnimationVersion) {
+        return project.version;
     }
-    return project.version;
+    constexpr SchemaVersion kBlendModeVersion{1, 10};
+    SchemaVersion version = project.version;
+    for (const Track& track : project.tracks) {
+        for (const Clip& clip : track.clips) {
+            if (std::ranges::any_of(clip.effects, [](const Effect& effect) {
+                    return !effect.parameterKeyframes.empty() ||
+                           effect.type == EffectType::ShapeMask;
+                })) {
+                return kEffectAnimationVersion;
+            }
+            if (clip.blendMode != BlendMode::Normal) {
+                version = std::max(version, kBlendModeVersion);
+            }
+        }
+    }
+    return version;
 }
 
 }  // namespace

@@ -169,6 +169,7 @@ constexpr std::string_view kAddEffect = "timeline.add_effect";
 constexpr std::string_view kRemoveEffect = "timeline.remove_effect";
 constexpr std::string_view kReorderEffects = "timeline.reorder_effects";
 constexpr std::string_view kSetEffectParameter = "timeline.set_effect_parameter";
+constexpr std::string_view kSetEffectParameterKeyframes = "timeline.set_effect_parameter_keyframes";
 constexpr std::string_view kEditCurvePoint = "timeline.edit_curve_point";
 constexpr std::string_view kSetEffectResource = "timeline.set_effect_resource";
 constexpr std::string_view kAddTransition = "timeline.add_transition";
@@ -184,11 +185,12 @@ constexpr std::string_view kRemoveCaptionCue = "timeline.remove_caption_cue";
 constexpr std::string_view kTranscribeToCaptions = "timeline.transcribe_to_captions";
 constexpr std::string_view kCaptureFrame = "timeline.capture_frame";
 constexpr std::string_view kCaptureContactSheet = "timeline.capture_contact_sheet";
+constexpr std::string_view kTrackPoint = "timeline.track_point";
 constexpr std::string_view kGenerate = "generation.generate";
 constexpr std::string_view kListModels = "generation.list_models";
 constexpr std::string_view kExport = "timeline.export";
 
-/// The five tools whose capability is supplied by the composition root. In a test
+/// Tools whose capability is supplied by the composition root. In a test
 /// binary no hook is wired, so they answer `Unsupported` — accounted for, not
 /// treated as a failure. `generation.list_models` (usable-editor Phase 2 task 7;
 /// PR 406) belongs here for the same reason as `generation.generate`: its handler
@@ -208,7 +210,7 @@ constexpr std::string_view kExport = "timeline.export";
 [[nodiscard]] inline bool isHookBacked(std::string_view tool) {
     return tool == kGenerate || tool == kListModels || tool == kExport || tool == kMediaImport ||
            tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame ||
-           tool == kCaptureContactSheet;
+           tool == kCaptureContactSheet || tool == kTrackPoint;
 }
 
 // ---------------------------------------------------------------------------

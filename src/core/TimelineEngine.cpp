@@ -71,7 +71,8 @@ private:
 
 // Compare two effects for the purpose of change detection.
 bool effectsEqual(const Effect& a, const Effect& b) {
-    return a.id == b.id && a.type == b.type && a.parameters == b.parameters;
+    return a.id == b.id && a.type == b.type && a.parameters == b.parameters &&
+           a.resourcePath == b.resourcePath && a.parameterKeyframes == b.parameterKeyframes;
 }
 
 // Compare two optional transitions for change detection.

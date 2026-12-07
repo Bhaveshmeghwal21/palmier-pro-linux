@@ -384,6 +384,10 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
                                                       config.framePreviewEncoder);
     hooks.captureContactSheet =
         detail::makeCaptureContactSheetHook(*compositor_, *session_, config.framePreviewEncoder);
+    hooks.trackPoint = [compositor = compositor_.get()](
+                           const Project& project, const services::PointTrackRequest& request) {
+        return services::trackPoint(*compositor, project, request);
+    };
     hooks.exportTimeline =
         services::makeExportToolHandler(*exportCoordinator_, *session_, config.exportToolOptions);
     hooks.importMedia = [service = mediaImportService_.get()](const std::filesystem::path& path) {

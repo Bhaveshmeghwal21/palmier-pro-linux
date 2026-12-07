@@ -16,6 +16,23 @@ std::uint8_t toByte(double value) noexcept {
     return static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
 }
 
+double ellipseDistance(double x, double y, double radiusX, double radiusY, bool feathered) {
+    const double u = x / radiusX;
+    const double v = y / radiusY;
+    const double radiusSquared = u * u + v * v;
+    if (!feathered) return radiusSquared - 1.0;
+
+    // Convert the dimensionless contour to an approximate distance in pixels
+    // by dividing by its gradient. Cap the interior distance at the short radius.
+    const double shortRadius = std::min(radiusX, radiusY);
+    if (radiusSquared == 0.0) return -shortRadius;
+    const double gradientX = u / radiusX;
+    const double gradientY = v / radiusY;
+    const double gradient = std::sqrt(gradientX * gradientX + gradientY * gradientY);
+    const double radius = std::sqrt(radiusSquared);
+    return std::max(-shortRadius, (radius - 1.0) * (radius / gradient));
+}
+
 void samplePinnedFrame(const std::vector<std::uint8_t>& source, std::uint32_t width,
                        std::uint32_t height, double x, double y, std::uint8_t* pixel) {
     const double u = std::clamp(x, 0.0, static_cast<double>(width - 1));
@@ -80,6 +97,53 @@ void applyChromaKey(std::uint8_t* rgba, std::size_t pixels, const ChromaKeyValue
                 pixel[dominant] =
                     toByte(pixel[dominant] - std::max(0, excess) * key.spill * (1.0 - coverage));
             }
+        }
+    }
+}
+
+void applyShapeMask(std::uint8_t* rgba, std::uint32_t width, std::uint32_t height,
+                    const ShapeMaskValues& mask) noexcept {
+    const bool ellipse = mask.shape == ShapeMaskShape::Ellipse;
+    const double feather = mask.feather * std::min(width, height);
+    const bool empty = mask.width == 0.0 || mask.height == 0.0;
+    const bool full = !ellipse && feather == 0.0 && mask.width == 1.0 && mask.height == 1.0 &&
+                      mask.centerX == 0.5 && mask.centerY == 0.5;
+    if (empty || full) {
+        if (full != mask.invert) return;
+        const std::size_t pixels = static_cast<std::size_t>(width) * height;
+        for (std::size_t i = 0; i < pixels; ++i) rgba[i * 4 + 3] = 0;
+        return;
+    }
+
+    const double centerX = mask.centerX * width;
+    const double centerY = mask.centerY * height;
+    // The radii can be subpixel. A small positive floor keeps the ellipse's
+    // squared distances finite even for extremely small nonzero inputs.
+    const double radiusX = std::max(mask.width * width * 0.5, 1e-9);
+    const double radiusY = std::max(mask.height * height * 0.5, 1e-9);
+    for (std::uint32_t y = 0; y < height; ++y) {
+        const double dy = std::abs(static_cast<double>(y) + 0.5 - centerY);
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const double dx = std::abs(static_cast<double>(x) + 0.5 - centerX);
+            double distance;
+            if (ellipse) {
+                distance = ellipseDistance(dx, dy, radiusX, radiusY, feather > 0.0);
+            } else {
+                const double edgeX = dx - radiusX;
+                const double edgeY = dy - radiusY;
+                distance = std::max(edgeX, edgeY);
+                if (feather > 0.0 && edgeX > 0.0 && edgeY > 0.0) {
+                    distance = std::sqrt(edgeX * edgeX + edgeY * edgeY);
+                }
+            }
+            double coverage = distance <= 0.0 ? 1.0 : 0.0;
+            if (feather > 0.0) {
+                const double edge = std::clamp(0.5 - distance / feather, 0.0, 1.0);
+                coverage = edge * edge * (3.0 - 2.0 * edge);
+            }
+            const double weight = mask.invert ? 1.0 - coverage : coverage;
+            auto& alpha = rgba[(static_cast<std::size_t>(y) * width + x) * 4 + 3];
+            alpha = toByte(alpha * weight);
         }
     }
 }

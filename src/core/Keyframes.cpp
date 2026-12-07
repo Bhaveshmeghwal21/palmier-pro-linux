@@ -120,19 +120,24 @@ void sortKeyframes(std::vector<Keyframe>& keyframes) {
 }
 
 std::optional<double> evaluateKeyframeTrack(const KeyframeTrack& track, Duration position) {
-    if (track.keyframes.empty()) return std::nullopt;
+    return evaluateKeyframeTrack(track.keyframes, position);
+}
+
+std::optional<double> evaluateKeyframeTrack(std::span<const Keyframe> keyframes,
+                                            Duration position) {
+    if (keyframes.empty()) return std::nullopt;
     if (track.keyframes.size() == 1) return track.keyframes.front().value;
 
     // Outside the keyframed span the nearest value holds, rather than the property falling to an
     // implied zero: a clip keyframed only over its first second should stay where the last keyframe
     // left it for the rest of its length.
-    if (position <= track.keyframes.front().time) return track.keyframes.front().value;
-    if (position >= track.keyframes.back().time) return track.keyframes.back().value;
+    if (position <= keyframes.front().time) return keyframes.front().value;
+    if (position >= keyframes.back().time) return keyframes.back().value;
 
     // The first keyframe at or after `position`. The bounds above guarantee this is neither begin()
     // nor end(), so `previous` is always valid.
     const auto next =
-        std::lower_bound(track.keyframes.begin(), track.keyframes.end(), position,
+        std::lower_bound(keyframes.begin(), keyframes.end(), position,
                          [](const Keyframe& frame, Duration p) { return frame.time < p; });
     if (position == next->time) return next->value;
     const auto previous = std::prev(next);

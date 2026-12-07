@@ -290,15 +290,7 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
                      .required = true,
                      .description = "Which property to animate.",
                      .enumValues = animatablePropertyValues()})
-        .arg(ArgSpec{.name = "keyframes",
-                     .kind = JsonKind::Array,
-                     .required = true,
-                     .description =
-                         "Objects with timeNs and value. Interpolation to the next keyframe can "
-                         "be 'linear' (default), 'smooth', 'hold', or 'bezier'. Only 'bezier' "
-                         "requires a bezier object with x1, y1, x2, y2. The x coordinates must be "
-                         "in [0, 1] and the y coordinates must be finite. An empty array clears "
-                         "the animation."});
+        .arg(keyframesArg());
     t.handler = [session](const Json& in) -> Result<Json> {
         if (session == nullptr) return err<Json>(noProjectOpen(kSetKeyframes));
         TimelineEngine& engine = session->engine();
@@ -312,64 +304,17 @@ Tool makeSetKeyframesTool(ProjectSession* session) {
                                              "property"));
         }
 
-        const Json* list = in.find("keyframes");
-        if (list == nullptr || !list->isArray()) {
-            return err<Json>(invalidArgument("missing or non-array field 'keyframes'"));
-        }
-        std::vector<Keyframe> keyframes;
-        keyframes.reserve(list->asArray().size());
-        for (const Json& entry : list->asArray()) {
-            if (!entry.isObject()) {
-                return err<Json>(invalidArgument("field 'keyframes' must contain objects"));
-            }
-            const Json* timeNs = entry.find("timeNs");
-            const Json* value = entry.find("value");
-            if (timeNs == nullptr || !timeNs->isInt() || value == nullptr || !value->isNumber() ||
-                !std::isfinite(value->asDouble())) {
-                return err<Json>(invalidArgument(
-                    "every keyframe needs an integer 'timeNs' and a finite 'value'"));
-            }
-            Keyframe frame;
-            frame.time = Duration::fromNanoseconds(timeNs->asInt());
-            if (frame.time.isNegative()) {
-                return err<Json>(invalidArgument("a keyframe's 'timeNs' must be >= 0"));
-            }
-            frame.value = value->asDouble();
-            if (const Json* mode = entry.find("interpolation")) {
-                const auto interpolation =
-                    mode->isString() ? parseInterpolation(mode->asString()) : std::nullopt;
-                if (!interpolation) {
-                    return err<Json>(invalidArgument(
-                        "a keyframe's 'interpolation' must be 'linear', 'smooth', 'hold', or "
-                        "'bezier'"));
-                }
-                frame.interpolation = *interpolation;
-            }
-            if (const Json* bezier = entry.find("bezier")) {
-                if (!bezier->isObject()) {
-                    return err<Json>(invalidArgument("a keyframe's 'bezier' must be an object"));
-                }
-                const double invalid = std::numeric_limits<double>::quiet_NaN();
-                frame.bezier = BezierControlPoints{
-                    bezier->doubleOr("x1", invalid), bezier->doubleOr("y1", invalid),
-                    bezier->doubleOr("x2", invalid), bezier->doubleOr("y2", invalid)};
-            }
-            if (!frame.hasValidInterpolation()) {
-                return err<Json>(invalidArgument(
-                    "'bezier' requires numeric x1, y1, x2, and y2 for bezier interpolation only, "
-                    "with x coordinates in [0, 1] and finite y coordinates"));
-            }
-            keyframes.push_back(frame);
-        }
+        auto keyframes = requireKeyframes(in);
+        if (keyframes.isError()) return err<Json>(std::move(keyframes).error());
 
         Json out = Json::object();
         out.set("clipId", clipId.value().toString());
         out.set("property", std::string{animatablePropertyName(*property)});
-        out.set("keyframeCount", static_cast<std::int64_t>(keyframes.size()));
-        return applyCommand(
-            engine,
-            std::make_unique<SetKeyframesCommand>(clipId.value(), *property, std::move(keyframes)),
-            std::move(out));
+        out.set("keyframeCount", static_cast<std::int64_t>(keyframes.value().size()));
+        return applyCommand(engine,
+                            std::make_unique<SetKeyframesCommand>(clipId.value(), *property,
+                                                                  std::move(keyframes).value()),
+                            std::move(out));
     };
     return t;
 }

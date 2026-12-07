@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 
+#include "core/Keyframes.hpp"
 #include "core/Uuid.hpp"
 
 namespace palmier {
@@ -84,6 +85,8 @@ enum class EffectType {
     ChromaKey,
     /// Projects the frame into a four-corner region with transparent surroundings.
     CornerPin,
+    /// Multiplies alpha by a feathered rectangle or ellipse in clip coordinates.
+    ShapeMask,
     Custom,
 };
 
@@ -91,6 +94,7 @@ struct Effect {
     Uuid id;  ///< Stable per-effect identity.
     EffectType type = EffectType::Custom;
     std::map<std::string, double> parameters;  ///< Named scalar parameters.
+    std::map<std::string, std::vector<Keyframe>> parameterKeyframes;  ///< Timeline-time tracks.
 
     /// Path to an external resource this effect needs, or empty for none.
     ///
@@ -177,12 +181,12 @@ struct ColorGradeValues {
 /// thing that falls behind the enum. An effect type that renders but cannot be created through
 /// a tool is invisible to the agent surface and to every scripted workflow, with nothing
 /// failing to say so; this spec added three effect types, and the risk was identical each time.
-inline constexpr std::array<EffectType, 13> kAllEffectTypes{
+inline constexpr std::array<EffectType, 14> kAllEffectTypes{
     EffectType::Brightness,     EffectType::Contrast,   EffectType::Blur,
     EffectType::CropTransform,  EffectType::ColorGrade, EffectType::InvertColors,
     EffectType::ToneCurve,      EffectType::Lut,        EffectType::Denoise,
     EffectType::SecondaryGrade, EffectType::ChromaKey,  EffectType::CornerPin,
-    EffectType::Custom};
+    EffectType::ShapeMask,      EffectType::Custom};
 
 /// Chroma key parameters in normalized units. Tolerance is the fully transparent
 /// radius and softness is the width of the transition back to the original alpha.
@@ -207,6 +211,39 @@ struct ChromaKeyValues {
     return {read("keyR", defaults.keyR),         read("keyG", defaults.keyG),
             read("keyB", defaults.keyB),         read("tolerance", defaults.tolerance),
             read("softness", defaults.softness), read("spill", defaults.spill)};
+}
+
+enum class ShapeMaskShape { Rectangle, Ellipse };
+
+/// Center and size are fractions of each frame axis. Feather is the full
+/// transition width across the edge, in units of the shorter frame axis.
+struct ShapeMaskValues {
+    double centerX = 0.5;
+    double centerY = 0.5;
+    double width = 1.0;
+    double height = 1.0;
+    double feather = 0.0;
+    ShapeMaskShape shape = ShapeMaskShape::Rectangle;
+    bool invert = false;
+};
+
+[[nodiscard]] inline ShapeMaskValues shapeMaskValues(
+    const std::map<std::string, double>& parameters) noexcept {
+    const auto read = [&parameters](const char* name, double fallback) {
+        const auto parameter = parameters.find(name);
+        if (parameter == parameters.end() || !std::isfinite(parameter->second)) {
+            return fallback;
+        }
+        return std::clamp(parameter->second, 0.0, 1.0);
+    };
+    const ShapeMaskValues defaults;
+    return {read("centerX", defaults.centerX),
+            read("centerY", defaults.centerY),
+            read("width", defaults.width),
+            read("height", defaults.height),
+            read("feather", defaults.feather),
+            read("shape", 0.0) >= 0.5 ? ShapeMaskShape::Ellipse : ShapeMaskShape::Rectangle,
+            read("invert", 0.0) >= 0.5};
 }
 
 inline constexpr std::array<const char*, 10> kColorGradeParameterNames{

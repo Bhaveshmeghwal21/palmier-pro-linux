@@ -78,6 +78,11 @@ struct EncodedContactSheet {
 using FramePreviewEncoder = std::function<Result<EncodedFramePreview>(
     const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height)>;
 
+/// Render the full composited canvas at an exact timeline position onto opaque black.
+[[nodiscard]] Result<gpu::RenderedFrame> renderTimelineFrame(gpu::Compositor& compositor,
+                                                             const Project& project,
+                                                             Duration position);
+
 /// Render `project` at `position` through `compositor` (the SAME live
 /// Compositor instance the preview surface renders through — this is what
 /// makes the written image match the preview frame rather than merely

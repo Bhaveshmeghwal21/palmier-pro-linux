@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/EditCommandSupport.hpp"
+#include "core/EffectAnimation.hpp"
 #include "core/Error.hpp"
 #include "core/Project.hpp"
 #include "core/Track.hpp"
@@ -417,6 +418,60 @@ Result<void> ReorderEffectsCommand::revert(Project& project) {
         return err(notFound("ReorderEffectsCommand: clip " + idLabel(clipId_) + " not found"));
     }
     loc->track->clips[loc->index].effects = priorEffects_;
+    return ok();
+}
+
+// ===========================================================================
+// SetEffectParameterKeyframesCommand
+// ===========================================================================
+
+SetEffectParameterKeyframesCommand::SetEffectParameterKeyframesCommand(
+    ClipId clipId, Uuid effectId, std::string parameter, std::vector<Keyframe> keyframes)
+    : clipId_(clipId),
+      effectId_(effectId),
+      parameter_(std::move(parameter)),
+      keyframes_(std::move(keyframes)) {
+    sortKeyframes(keyframes_);
+}
+
+Result<void> SetEffectParameterKeyframesCommand::apply(Project& project) {
+    const auto found =
+        findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
+    if (!found) return err(found.error());
+    Effect& effect = *found.value();
+    if (!validEffectParameterKeyframes(effect.type, parameter_, keyframes_)) {
+        return err(invalidArgument("SetEffectParameterKeyframesCommand: invalid keyframes or "
+                                   "unsupported effect parameter '" +
+                                   parameter_ + "'"));
+    }
+    auto& tracks = effect.parameterKeyframes;
+    if (const auto prior = tracks.find(parameter_); prior != tracks.end()) {
+        prior_ = prior->second;
+    } else {
+        prior_.clear();
+    }
+    if (keyframes_.empty()) {
+        tracks.erase(parameter_);
+    } else {
+        tracks[parameter_] = keyframes_;
+    }
+    captured_ = true;
+    return ok();
+}
+
+Result<void> SetEffectParameterKeyframesCommand::revert(Project& project) {
+    if (!captured_) {
+        return err(failedPrecondition("SetEffectParameterKeyframes: revert before apply"));
+    }
+    const auto found =
+        findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
+    if (!found) return err(found.error());
+    auto& tracks = found.value()->parameterKeyframes;
+    if (prior_.empty()) {
+        tracks.erase(parameter_);
+    } else {
+        tracks[parameter_] = prior_;
+    }
     return ok();
 }
 

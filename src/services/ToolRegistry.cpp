@@ -142,6 +142,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeRemoveEffectTool(session));
     registry.add(detail::makeReorderEffectsTool(session));
     registry.add(detail::makeSetEffectParameterTool(session));
+    registry.add(detail::makeSetEffectParameterKeyframesTool(session));
     registry.add(detail::makeEditCurvePointTool(session));
     registry.add(detail::makeSetEffectResourceTool(session));
     registry.add(detail::makeAddTransitionTool(session));
@@ -166,6 +167,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(detail::makeCaptureFrameTool(session, std::move(hooks.captureFrame)));
     registry.add(
         detail::makeCaptureContactSheetTool(session, std::move(hooks.captureContactSheet)));
+    registry.add(detail::makeTrackPointTool(session, std::move(hooks.trackPoint)));
     registry.add(detail::makeExportTool(session, std::move(hooks.exportTimeline)));
     return registry;
 }

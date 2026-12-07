@@ -61,6 +61,7 @@
 #include "core/Result.hpp"
 #include "services/Json.hpp"
 #include "services/MediaImportService.hpp"
+#include "services/PointTracker.hpp"
 #include "services/ToolSchema.hpp"
 
 namespace palmier::services {
@@ -178,6 +179,12 @@ struct ToolRegistryHooks {
 
     /// Handles `timeline.capture_contact_sheet` using the live compositor and preview encoder.
     Tool::Handler captureContactSheet;
+
+    using PointTrackingHook =
+        std::function<Result<PointTrack>(const Project&, const PointTrackRequest&)>;
+
+    /// Handles `timeline.track_point` against an immutable project snapshot.
+    PointTrackingHook trackPoint;
 };
 
 // ---------------------------------------------------------------------------

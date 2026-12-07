@@ -3,6 +3,7 @@
 
 import base64
 import json
+import subprocess
 import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -115,6 +116,50 @@ def check_sample_edit(path: Path) -> None:
         raise RuntimeError("MCP contact sheet did not contain a PNG")
     sample_path.with_name("palmier-sample-contact-sheet.png").write_bytes(png)
     print("Sample edit passed: trimmed, batched both fades, and captured two previews.")
+
+    mask = tool(
+        "timeline.add_effect",
+        clipId=clip["clipId"],
+        type="shape_mask",
+        parameters={"width": 0.5, "height": 0.5, "feather": 0.04},
+    )
+    points = [
+        {"timeNs": second, "value": 0.0, "interpolation": "hold"},
+        {"timeNs": 2 * second, "value": 1.0, "interpolation": "linear"},
+    ]
+    tool(
+        "timeline.set_effect_parameter_keyframes",
+        clipId=clip["clipId"],
+        effectId=mask["effectId"],
+        parameter="mix",
+        keyframes=points,
+    )
+    effects = tool("timeline.read")["tracks"][0]["clips"][0]["effects"]
+    if not effects or effects[0]["parameterKeyframes"]["mix"] != points:
+        raise RuntimeError("MCP did not return the editable mask animation")
+
+    def corner_intensity(position_ns):
+        output_path = sample_path.with_name("palmier-mask-frame.png")
+        tool("timeline.capture_frame", outputPath=str(output_path), positionNs=position_ns)
+        return float(
+            subprocess.check_output(
+                [
+                    "convert",
+                    str(output_path),
+                    "-crop",
+                    "100x100+0+0",
+                    "+repage",
+                    "-format",
+                    "%[fx:mean]",
+                    "info:",
+                ],
+                text=True,
+            )
+        )
+
+    if corner_intensity(second) < 0.04 or corner_intensity(2 * second) > 0.01:
+        raise RuntimeError("Animated shape mask should hide the frame corner at the second point")
+    print("Effect edit passed: created, read back, and rendered the animated mask.")
 
 
 if __name__ == "__main__":

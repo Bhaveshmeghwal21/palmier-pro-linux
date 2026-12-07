@@ -239,6 +239,11 @@ std::vector<ToolExpectation> expectedSurface() {
           {"effectId", "string", true},
           {"parameter", "string", true},
           {"value", "number", true}}},
+        {"timeline.set_effect_parameter_keyframes",
+         {{"clipId", "string", true},
+          {"effectId", "string", true},
+          {"parameter", "string", true},
+          {"keyframes", "array", true}}},
         // Tone-curve control points (monitoring-and-grading Requirement 5.7). index/x/y
         // are declared optional because which of them is required depends on
         // `operation`'s value, which the vocabulary cannot express; that gap is
@@ -335,6 +340,12 @@ std::vector<ToolExpectation> expectedSurface() {
           {"positionNs", "integer", true},
           {"mode", "string", false}}},
         {"timeline.capture_contact_sheet", {{"positionsNs", "array", true}}},
+        {"timeline.track_point",
+         {{"positionsNs", "array", true},
+          {"x", "integer", true},
+          {"y", "integer", true},
+          {"patchRadius", "integer", false},
+          {"searchRadius", "integer", false}}},
         // Task 9.7 — `timeline.export` is now wired to services::ExportCoordinator,
         // and Requirement 7.2 lists what a caller may ask for: "an output path,
         // container format, video codec, resolution, frame rate and bit rate".
@@ -548,6 +559,8 @@ TEST(ToolRegistrySchema, IdentifierArgumentsPublishAndEnforceTheUuidFormat) {
         {"timeline.remove_effect", "effectId"},
         {"timeline.reorder_effects", "clipId"},
         {"timeline.set_effect_parameter", "effectId"},
+        {"timeline.set_effect_parameter_keyframes", "clipId"},
+        {"timeline.set_effect_parameter_keyframes", "effectId"},
         {"timeline.edit_curve_point", "clipId"},
         {"timeline.edit_curve_point", "effectId"},
         {"timeline.set_effect_resource", "clipId"},
@@ -599,11 +612,11 @@ TEST(ToolRegistrySchema, ClosedValueSetsArePublished) {
 
     // Requirement 14.4 — the ported invert-colors effect is an accepted type.
     const Json effect = registry.find("timeline.add_effect")->inputSchema();
-    EXPECT_EQ(
-        enumValues(*effect.find("properties")->find("type")),
-        (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform", "color_grade",
-                                  "invert_colors", "tone_curve", "lut", "denoise",
-                                  "secondary_grade", "chroma_key", "corner_pin", "custom"}));
+    EXPECT_EQ(enumValues(*effect.find("properties")->find("type")),
+              (std::vector<std::string>{"brightness", "contrast", "blur", "crop_transform",
+                                        "color_grade", "invert_colors", "tone_curve", "lut",
+                                        "denoise", "secondary_grade", "chroma_key", "corner_pin",
+                                        "shape_mask", "custom"}));
 
     // Requirement 8.1: the advertised set must be EXACTLY the core's set. The list above pins
     // the names and their order; this pins the COUNT against the enum itself, so adding an
@@ -716,7 +729,7 @@ TEST(ToolRegistrySchema, PublishedBoundsAreEnforcedByValidate) {
 // handler accepts, and `invert_colors` reaches the project.
 // ---------------------------------------------------------------------------
 
-TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndRejectsUnknownTypes) {
+TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndShapeMaskAndRejectsUnknownTypes) {
     Uuid trackId, assetId;
     ProjectSession session;
     seedSession(session, makeProject(trackId, assetId));
@@ -733,14 +746,26 @@ TEST(ToolRegistrySchema, AddEffectAcceptsInvertColorsAndRejectsUnknownTypes) {
     ASSERT_TRUE(registry.find("timeline.add_effect")->schema.validate(effectArgs).isOk());
     ASSERT_TRUE(registry.invoke("timeline.add_effect", effectArgs).isOk());
 
-    // The effect is on the clip, reported under its published type name.
+    effectArgs.set("type", "shape_mask");
+    effectArgs.set("parameters", Json::object({{"shape", 1.0}, {"feather", 0.25}}));
+    ASSERT_TRUE(registry.find("timeline.add_effect")->schema.validate(effectArgs).isOk());
+    ASSERT_TRUE(registry.invoke("timeline.add_effect", effectArgs).isOk());
+
+    // The effects are on the clip, reported under their published type names.
     const Result<Json> read = registry.invoke("timeline.read", Json::object());
     ASSERT_TRUE(read.isOk());
     const Json& clips = *read.value().find("tracks")->asArray()[0].find("clips");
     ASSERT_EQ(clips.asArray().size(), 1u);
     const Json& effects = *clips.asArray()[0].find("effects");
-    ASSERT_EQ(effects.asArray().size(), 1u);
+    ASSERT_EQ(effects.asArray().size(), 2u);
     EXPECT_EQ(effects.asArray()[0].stringOr("type"), "invert_colors");
+    EXPECT_EQ(effects.asArray()[1].stringOr("type"), "shape_mask");
+    const Json* parameters = effects.asArray()[1].find("parameters");
+    ASSERT_NE(parameters, nullptr);
+    ASSERT_NE(parameters->find("shape"), nullptr);
+    ASSERT_NE(parameters->find("feather"), nullptr);
+    EXPECT_EQ(*parameters->find("shape"), Json(1.0));
+    EXPECT_EQ(*parameters->find("feather"), Json(0.25));
 
     // A type outside the published set is rejected by the schema AND by the
     // handler: an unknown value no longer degrades silently to "custom".

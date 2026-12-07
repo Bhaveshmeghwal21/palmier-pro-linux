@@ -10,12 +10,15 @@ namespace palmier {
 
 struct ChromaKeyValues;
 struct Effect;
+struct ShapeMaskValues;
 
 namespace gpu::detail {
 
 void applyChromaKey(std::uint8_t* rgba, std::size_t pixels, const ChromaKeyValues& key) noexcept;
 void applyCornerPin(const Effect& effect, std::uint8_t* rgba, std::uint32_t width,
                     std::uint32_t height);
+void applyShapeMask(std::uint8_t* rgba, std::uint32_t width, std::uint32_t height,
+                    const ShapeMaskValues& mask) noexcept;
 
 }  // namespace gpu::detail
 }  // namespace palmier

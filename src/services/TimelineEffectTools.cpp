@@ -27,15 +27,14 @@ Tool makeAddEffectTool(ProjectSession* session) {
     // correspondingly permissive (it takes the numeric members and ignores the
     // rest), so schema and handler still accept the same objects.
     t.schema.arg(uuidArg("clipId", true, "UUID of the target clip."))
-        .arg(ArgSpec{
-            .name = "type",
-            .kind = JsonKind::String,
-            .required = true,
-            .description =
-                "Effect type: brightness, contrast, blur, "
-                "crop_transform, color_grade, invert_colors, "
-                "tone_curve, lut, denoise, secondary_grade, chroma_key, corner_pin, custom.",
-            .enumValues = effectTypeValues()})
+        .arg(ArgSpec{.name = "type",
+                     .kind = JsonKind::String,
+                     .required = true,
+                     .description = "Effect type: brightness, contrast, blur, "
+                                    "crop_transform, color_grade, invert_colors, "
+                                    "tone_curve, lut, denoise, secondary_grade, chroma_key, "
+                                    "corner_pin, shape_mask, custom.",
+                     .enumValues = effectTypeValues()})
         .arg(ArgSpec{.name = "parameters",
                      .kind = JsonKind::Object,
                      .description = "Named numeric effect parameters."});
@@ -180,6 +179,40 @@ Tool makeSetEffectParameterTool(ProjectSession* session) {
                             std::make_unique<SetEffectParameterCommand>(
                                 clipId.value(), effectId.value(), parameter.value(), value.value()),
                             std::move(out));
+    };
+    return t;
+}
+
+Tool makeSetEffectParameterKeyframesTool(ProjectSession* session) {
+    Tool t;
+    t.name = kSetEffectParameterKeyframes;
+    t.description = "Set or clear a timeline-time animation track for a named effect parameter.";
+    t.schema.arg(uuidArg("clipId", true, "UUID of the clip carrying the effect."))
+        .arg(uuidArg("effectId", true, "UUID of the effect to animate."))
+        .arg(ArgSpec{
+            .name = "parameter",
+            .kind = JsonKind::String,
+            .required = true,
+            .description = "A name in the effect's animatableParameters from timeline.read."})
+        .arg(keyframesArg());
+    t.handler = [session](const Json& in) -> Result<Json> {
+        if (session == nullptr) return err<Json>(noProjectOpen(kSetEffectParameterKeyframes));
+        const auto clipId = requireUuid(in, "clipId");
+        if (clipId.isError()) return err<Json>(clipId.error());
+        const auto effectId = requireUuid(in, "effectId");
+        if (effectId.isError()) return err<Json>(effectId.error());
+        const auto parameter = requireString(in, "parameter");
+        if (parameter.isError()) return err<Json>(parameter.error());
+        auto keyframes = requireKeyframes(in);
+        if (keyframes.isError()) return err<Json>(std::move(keyframes).error());
+        auto command = std::make_unique<SetEffectParameterKeyframesCommand>(
+            clipId.value(), effectId.value(), parameter.value(), std::move(keyframes).value());
+        Json out =
+            Json::object({{"clipId", clipId.value().toString()},
+                          {"effectId", effectId.value().toString()},
+                          {"parameter", parameter.value()},
+                          {"keyframeCount", static_cast<std::int64_t>(command->keyframeCount())}});
+        return applyCommand(session->engine(), std::move(command), std::move(out));
     };
     return t;
 }

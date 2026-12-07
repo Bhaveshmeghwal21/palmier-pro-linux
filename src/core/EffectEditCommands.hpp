@@ -113,6 +113,27 @@ private:
 // revert() restores the parameter's prior value, or removes the key entirely if
 // it did not previously exist, so a parameter that was absent before apply() is
 // absent again after revert() rather than left at 0.
+class SetEffectParameterKeyframesCommand final : public EditCommand {
+public:
+    SetEffectParameterKeyframesCommand(ClipId clipId, Uuid effectId, std::string parameter,
+                                       std::vector<Keyframe> keyframes);
+
+    [[nodiscard]] std::string_view name() const noexcept override {
+        return "SetEffectParameterKeyframes";
+    }
+    [[nodiscard]] std::size_t keyframeCount() const noexcept { return keyframes_.size(); }
+    [[nodiscard]] Result<void> apply(Project& project) override;
+    [[nodiscard]] Result<void> revert(Project& project) override;
+
+private:
+    ClipId clipId_;
+    Uuid effectId_;
+    std::string parameter_;
+    std::vector<Keyframe> keyframes_;
+    std::vector<Keyframe> prior_;
+    bool captured_ = false;
+};
+
 class SetEffectParameterCommand final : public EditCommand {
 public:
     SetEffectParameterCommand(ClipId clipId, Uuid effectId, std::string parameter, double value);

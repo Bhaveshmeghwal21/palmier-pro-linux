@@ -40,14 +40,23 @@ Tool makeApplyBatchTool(ProjectSession* session, const ToolRegistry& registry) {
     // participate. Project loads, file operations and hosted jobs have separate
     // lifecycles and cannot be rolled back by the timeline.
     const char* const batchable[] = {
-        kAddTrack,           kRemoveTrack,      kSetTrackMuted, kAddMarker,
-        kRemoveMarker,       kAddClip,          kDeleteClip,    kMoveClip,
-        kSetClipProperties,  kApplyLayout,      kSetKeyframes,  kTrimClip,
-        kSplitClip,          kReorderClips,     kRippleDelete,  kRippleTrim,
-        kCloseGap,           kAddEffect,        kRemoveEffect,  kReorderEffects,
-        kSetEffectParameter, kEditCurvePoint,   kAddTransition, kAddTextClip,
-        kSetTextContent,     kSetTextStyle,     kAddCaptionCue, kSetCaptionText,
-        kRetimeCaptionCue,   kRemoveCaptionCue, kSlipClip,      kRollEdit,
+        kAddTrack,           kRemoveTrack,
+        kSetTrackMuted,      kAddMarker,
+        kRemoveMarker,       kAddClip,
+        kDeleteClip,         kMoveClip,
+        kSetClipProperties,  kApplyLayout,
+        kSetKeyframes,       kTrimClip,
+        kSplitClip,          kReorderClips,
+        kRippleDelete,       kRippleTrim,
+        kCloseGap,           kAddEffect,
+        kRemoveEffect,       kReorderEffects,
+        kSetEffectParameter, kSetEffectParameterKeyframes,
+        kEditCurvePoint,     kAddTransition,
+        kAddTextClip,        kSetTextContent,
+        kSetTextStyle,       kAddCaptionCue,
+        kSetCaptionText,     kRetimeCaptionCue,
+        kRemoveCaptionCue,   kSlipClip,
+        kRollEdit,
     };
     ToolRegistry editTools;
     for (const char* editName : batchable) {

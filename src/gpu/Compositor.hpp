@@ -240,9 +240,8 @@ private:
 /// EffectKernels.hpp, task 7.4) must match within tolerance for property P5
 /// (GPU/CPU parity, Req 10.7); each GLSL kernel mirrors the math below
 /// bit-for-bit so a device and the CPU agree. `Custom` is a pass-through here
-/// (its behavior comes entirely from a caller-registered kernel). RGB channels
-/// are transformed; alpha is preserved, except CropTransform which clears
-/// cropped-out pixels to transparent black.
+/// (its behavior comes entirely from a caller-registered kernel). Color effects
+/// preserve alpha. Compositing effects may attenuate or resample it.
 ///
 /// Parameter conventions (all optional; documented defaults are no-ops):
 ///   * Brightness   — `amount` in [-1,1]: shift each RGB channel by amount*255.
@@ -268,6 +267,8 @@ private:
 ///                    luma).
 ///   * InvertColors — no parameters: each RGB channel becomes 255 minus the
 ///                    input value; alpha is unchanged (Requirements 14.4).
+///   * ShapeMask    — a rectangle or ellipse in clip coordinates with a feathered
+///                    edge. Multiplies the incoming alpha by shape coverage.
 void applyEffectSoftware(const Effect& effect, std::uint8_t* rgba,
                          std::uint32_t width, std::uint32_t height) noexcept;
 

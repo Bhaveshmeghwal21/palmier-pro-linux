@@ -363,8 +363,8 @@ TEST(ProjectStore, LegacyLinearAndSmoothKeyframesLoadWithoutBezierHandles) {
 }
 
 TEST(ProjectStore, WritesTheCurrentSchemaVersion) {
-    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 10));
-    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.10\""),
+    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 11));
+    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.11\""),
               std::string::npos);
 }
 
@@ -444,6 +444,29 @@ TEST(ProjectStore, ChromaKeyParametersRoundTrip) {
     EXPECT_EQ(restored.id, key.id);
     EXPECT_EQ(restored.type, key.type);
     EXPECT_EQ(restored.parameters, key.parameters);
+}
+
+TEST(ProjectStore, ShapeMaskParametersRoundTrip) {
+    Project project = makeSampleProject();
+    const Effect mask{Uuid::generateV4(),
+                      EffectType::ShapeMask,
+                      {{"shape", 1.0},
+                       {"centerX", 0.25},
+                       {"centerY", 0.75},
+                       {"width", 0.5},
+                       {"height", 0.6},
+                       {"feather", 0.15},
+                       {"invert", 1.0}}};
+    project.tracks[0].clips[0].effects.push_back(mask);
+
+    const std::string document = serializeProject(project);
+    EXPECT_NE(document.find("\"shape_mask\""), std::string::npos);
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    const Effect& restored = loaded.value().tracks[0].clips[0].effects.back();
+    EXPECT_EQ(restored.id, mask.id);
+    EXPECT_EQ(restored.type, mask.type);
+    EXPECT_EQ(restored.parameters, mask.parameters);
 }
 
 TEST(ProjectStore, SchemaCompatibilityIsMinorForwardOnly) {

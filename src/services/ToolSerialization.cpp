@@ -13,6 +13,8 @@
 
 #include "services/ToolRegistryInternal.hpp"
 
+#include "core/EffectAnimation.hpp"
+
 namespace palmier::services::detail {
 
 // ---------------------------------------------------------------------------
@@ -26,29 +28,9 @@ namespace {
 // Timeline -> JSON serialization (the `timeline.read` payload).
 // ---------------------------------------------------------------------------
 
-Json serializeEffect(const Effect& effect) {
-    Json params = Json::object();
-    for (const auto& [key, value] : effect.parameters) {
-        params.set(key, Json(value));
-    }
-    Json out = Json::object();
-    out.set("id", effect.id.toString());
-    out.set("type", std::string(effectTypeName(effect.type)));
-    out.set("parameters", std::move(params));
-    return out;
-}
-
-Json serializeTransition(const Transition& t) {
-    Json out = Json::object();
-    out.set("id", t.id.toString());
-    out.set("kind", std::string(transitionKindName(t.kind)));
-    out.set("durationNs", static_cast<std::int64_t>(t.duration.nanoseconds()));
-    return out;
-}
-
-Json serializeKeyframeTrack(const KeyframeTrack& track) {
+Json serializeKeyframePoints(const std::vector<Keyframe>& keyframes) {
     Json points = Json::array();
-    for (const Keyframe& frame : track.keyframes) {
+    for (const Keyframe& frame : keyframes) {
         Json point = Json::object({{"timeNs", frame.time.nanoseconds()},
                                    {"value", frame.value},
                                    {"interpolation", interpolationName(frame.interpolation)}});
@@ -60,8 +42,42 @@ Json serializeKeyframeTrack(const KeyframeTrack& track) {
         }
         points.push_back(std::move(point));
     }
-    return Json::object(
-        {{"property", animatablePropertyName(track.property)}, {"keyframes", std::move(points)}});
+    return points;
+}
+
+Json serializeKeyframeTrack(const KeyframeTrack& track) {
+    return Json::object({{"property", animatablePropertyName(track.property)},
+                         {"keyframes", serializeKeyframePoints(track.keyframes)}});
+}
+
+Json serializeEffect(const Effect& effect) {
+    Json params = Json::object();
+    for (const auto& [key, value] : effect.parameters) {
+        params.set(key, Json(value));
+    }
+    Json out = Json::object();
+    out.set("id", effect.id.toString());
+    out.set("type", std::string(effectTypeName(effect.type)));
+    out.set("parameters", std::move(params));
+    Json animatable = Json::array();
+    for (const auto name : animatableEffectParameters(effect.type)) {
+        animatable.push_back(Json(name));
+    }
+    out.set("animatableParameters", std::move(animatable));
+    Json tracks = Json::object();
+    for (const auto& [parameter, keyframes] : effect.parameterKeyframes) {
+        tracks.set(parameter, serializeKeyframePoints(keyframes));
+    }
+    out.set("parameterKeyframes", std::move(tracks));
+    return out;
+}
+
+Json serializeTransition(const Transition& t) {
+    Json out = Json::object();
+    out.set("id", t.id.toString());
+    out.set("kind", std::string(transitionKindName(t.kind)));
+    out.set("durationNs", static_cast<std::int64_t>(t.duration.nanoseconds()));
+    return out;
 }
 
 Json serializeClip(const Clip& clip) {

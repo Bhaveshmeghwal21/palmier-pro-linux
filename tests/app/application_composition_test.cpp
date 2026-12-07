@@ -441,6 +441,14 @@ TEST(ApplicationComposition, TheEndpointServesTheDocumentedMcpHandshake) {
     ASSERT_EQ(tiles->asArray().size(), 2u);
     EXPECT_EQ(tiles->asArray()[0].intOr("positionNs"), 82);
     EXPECT_EQ(tiles->asArray()[1].intOr("positionNs"), 51);
+    const auto tracked = composition.mcpServer().dispatchWithContext(
+        post(
+            R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":)"
+            R"({"name":"timeline.track_point","arguments":{"positionsNs":[7,51],"x":25,"y":25}}})"),
+        context);
+    EXPECT_EQ(tracked.status, 200);
+    EXPECT_NE(tracked.body.find("the seed patch has insufficient texture"), std::string::npos);
+    EXPECT_EQ(composition.projectSession().revision(), revision);
 
     composition.stop();
 }

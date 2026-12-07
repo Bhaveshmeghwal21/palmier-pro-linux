@@ -64,6 +64,7 @@ add_library(palmier_core STATIC
     ClipEditCommands.cpp
     RippleEditCommands.cpp
     TrackEditCommands.cpp
+    EffectAnimation.cpp
     EffectEditCommands.cpp
     TextCaptionEditCommands.cpp
     ProjectSettingsEditCommands.cpp

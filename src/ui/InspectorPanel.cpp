@@ -14,6 +14,7 @@
 
 #ifdef PALMIER_HAVE_QT
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QFormLayout>
@@ -67,6 +68,8 @@ QString effectTypeName(EffectType type) {
             return QStringLiteral("Chroma Key");
         case EffectType::CornerPin:
             return QStringLiteral("Corner Pin");
+        case EffectType::ShapeMask:
+            return QStringLiteral("Shape Mask");
         case EffectType::Custom:
             return QStringLiteral("Custom");
     }
@@ -434,9 +437,61 @@ void InspectorPanel::rebuild() {
             }
         }
 
+        if (effect.type == EffectType::ShapeMask) {
+            std::map<std::string, double> params;
+            for (const EffectParameterView& param : effect.parameters) {
+                params.emplace(param.name, param.value);
+            }
+            const ShapeMaskValues values = shapeMaskValues(params);
+            auto* shape = new QComboBox(frame);
+            shape->addItem(QStringLiteral("Rectangle"));
+            shape->addItem(QStringLiteral("Ellipse"));
+            shape->setCurrentIndex(values.shape == ShapeMaskShape::Ellipse ? 1 : 0);
+            QObject::connect(shape, &QComboBox::currentIndexChanged, this, [this, effectId](int i) {
+                (void)model_.setEffectParameter(effectId, "shape", i);
+            });
+            form->addRow(QStringLiteral("Shape"), shape);
+            shown.insert("shape");
+
+            struct MaskRow {
+                const char* name;
+                const char* label;
+                double value;
+            };
+            const std::array rows{
+                MaskRow{"centerX", "Center X", values.centerX},
+                MaskRow{"centerY", "Center Y", values.centerY},
+                MaskRow{"width", "Width", values.width},
+                MaskRow{"height", "Height", values.height},
+                MaskRow{"feather", "Feather", values.feather},
+            };
+            for (const auto& [name, label, value] : rows) {
+                auto* spin = new QDoubleSpinBox(frame);
+                spin->setRange(0.0, 1.0);
+                spin->setDecimals(4);
+                spin->setSingleStep(0.01);
+                spin->setValue(value);
+                QObject::connect(spin, &QDoubleSpinBox::editingFinished, this,
+                                 [this, effectId, parameter = std::string(name), spin] {
+                                     (void)model_.setEffectParameter(effectId, parameter,
+                                                                     spin->value());
+                                 });
+                form->addRow(QString::fromLatin1(label), spin);
+                shown.insert(name);
+            }
+
+            auto* invert = new QCheckBox(frame);
+            invert->setChecked(values.invert);
+            QObject::connect(invert, &QCheckBox::toggled, this, [this, effectId](bool checked) {
+                (void)model_.setEffectParameter(effectId, "invert", checked ? 1.0 : 0.0);
+            });
+            form->addRow(QStringLiteral("Invert"), invert);
+            shown.insert("invert");
+        }
+
         for (const EffectParameterView& param : effect.parameters) {
             if (shown.count(param.name) != 0) {
-                continue;  // already presented as a named grade row above
+                continue;
             }
             auto* spin = new QDoubleSpinBox(frame);
             spin->setRange(-1000.0, 1000.0);
@@ -456,6 +511,12 @@ void InspectorPanel::rebuild() {
     QObject::connect(addBrightness, &QPushButton::clicked, this,
                      [this] { (void)model_.addBrightnessEffect(0.0); });
     effectsLayout->addWidget(addBrightness);
+
+    auto* addShapeMask = new QPushButton(QStringLiteral("Add Shape Mask"), effectsContainer_);
+    QObject::connect(addShapeMask, &QPushButton::clicked, this, [this] {
+        (void)model_.addEffect(Effect{Uuid::generateV4(), EffectType::ShapeMask});
+    });
+    effectsLayout->addWidget(addShapeMask);
 
     rootLayout_->addWidget(effectsContainer_);
     rootLayout_->addStretch(1);

@@ -9,6 +9,8 @@
 
 #include "services/ProjectStoreInternal.hpp"
 
+#include "core/EffectAnimation.hpp"
+
 namespace palmier::services::detail {
 
 [[noreturn]] void fail(std::string message) { throw JsonParseError{std::move(message)}; }
@@ -158,6 +160,37 @@ MediaAssetRef readMediaAssetRef(const JsonValue& v) {
     return ref;
 }
 
+std::vector<Keyframe> readKeyframePoints(const JsonValue& points) {
+    requireArray(points, "a keyframe track's points");
+    std::vector<Keyframe> keyframes;
+    keyframes.reserve(points.array.size());
+    for (const JsonValue& point : points.array) {
+        requireObject(point, "a keyframe");
+        Keyframe frame;
+        frame.time = readDuration(point, "time");
+        frame.value = requireDouble(point, "value");
+        const std::string interpName = requireString(point, "interpolation");
+        std::optional<Interpolation> interp = parseInterpolation(interpName);
+        if (!interp) {
+            fail("keyframe names an unknown interpolation '" + interpName + "'");
+        }
+        frame.interpolation = *interp;
+        if (const JsonValue* bezier = point.find("bezier")) {
+            requireObject(*bezier, "a keyframe's bezier control points");
+            frame.bezier =
+                BezierControlPoints{requireDouble(*bezier, "x1"), requireDouble(*bezier, "y1"),
+                                    requireDouble(*bezier, "x2"), requireDouble(*bezier, "y2")};
+        }
+        if (!frame.hasValidInterpolation()) {
+            fail("'bezier' control points are required for bezier interpolation only, "
+                 "with x coordinates in [0, 1] and finite y coordinates");
+        }
+        keyframes.push_back(frame);
+    }
+    sortKeyframes(keyframes);
+    return keyframes;
+}
+
 Effect readEffect(const JsonValue& v) {
     requireObject(v, "effect");
     Effect fx;
@@ -174,6 +207,18 @@ Effect readEffect(const JsonValue& v) {
     // migrated in. Materialising a "" here would be indistinguishable, but writeEffect
     // omits an empty path, so a load-then-save of an old project must not GAIN the key.
     fx.resourcePath = optionalString(v, "resourcePath", "");
+    if (const JsonValue* tracks = v.find("parameterKeyframes")) {
+        requireObject(*tracks, "parameterKeyframes");
+        for (const auto& [parameter, points] : tracks->members) {
+            auto keyframes = readKeyframePoints(points);
+            if (!validEffectParameterKeyframes(fx.type, parameter, keyframes)) {
+                fail("invalid keyframes or unsupported effect parameter '" + parameter + "'");
+            }
+            if (!keyframes.empty()) {
+                fx.parameterKeyframes.emplace(parameter, std::move(keyframes));
+            }
+        }
+    }
     return fx;
 }
 
@@ -268,32 +313,7 @@ Clip readClip(const JsonValue& v) {
                 fail("keyframe track names an unknown property '" + propertyName + "'");
             }
             track.property = *property;
-            const JsonValue& points = requireMember(entry, "points");
-            requireArray(points, "a keyframe track's points");
-            for (const JsonValue& point : points.array) {
-                requireObject(point, "a keyframe");
-                Keyframe frame;
-                frame.time = readDuration(point, "time");
-                frame.value = requireDouble(point, "value");
-                const std::string interpName = requireString(point, "interpolation");
-                std::optional<Interpolation> interp = parseInterpolation(interpName);
-                if (!interp) {
-                    fail("keyframe names an unknown interpolation '" + interpName + "'");
-                }
-                frame.interpolation = *interp;
-                if (const JsonValue* bezier = point.find("bezier")) {
-                    requireObject(*bezier, "a keyframe's bezier control points");
-                    frame.bezier = BezierControlPoints{
-                        requireDouble(*bezier, "x1"), requireDouble(*bezier, "y1"),
-                        requireDouble(*bezier, "x2"), requireDouble(*bezier, "y2")};
-                }
-                if (!frame.hasValidInterpolation()) {
-                    fail("'bezier' control points are required for bezier interpolation only, "
-                         "with x coordinates in [0, 1] and finite y coordinates");
-                }
-                track.keyframes.push_back(frame);
-            }
-            sortKeyframes(track.keyframes);
+            track.keyframes = readKeyframePoints(requireMember(entry, "points"));
             clip.keyframes.push_back(std::move(track));
         }
     }

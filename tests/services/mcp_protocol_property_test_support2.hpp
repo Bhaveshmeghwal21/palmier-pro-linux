@@ -372,11 +372,18 @@ struct Invocation {
                                          Duration::fromMilliseconds(2 * kClipGapMs).nanoseconds()));
         return Invocation{name, std::move(args)};
     }
-    if (name == kSetKeyframes) {
+    if (name == kSetKeyframes || name == kSetEffectParameterKeyframes) {
         // Two keyframes on a drawn property, so the generated call exercises a real animation
         // rather than the empty-list clear.
-        args.set("clipId", Json(anyClip.id.toString()));
-        args.set("property", Json(drawEnumValue(registry, kSetKeyframes, "property")));
+        if (name == kSetKeyframes) {
+            args.set("clipId", Json(anyClip.id.toString()));
+            args.set("property", Json(drawEnumValue(registry, kSetKeyframes, "property")));
+        } else {
+            const Clip& seeded = project.tracks[0].clips[0];
+            args.set("clipId", Json(seeded.id.toString()));
+            args.set("effectId", Json(seeded.effects.front().id.toString()));
+            args.set("parameter", Json("mix"));
+        }
         Json points = Json::array();
         Json first = Json::object();
         first.set("timeNs", Json(static_cast<std::int64_t>(0)));

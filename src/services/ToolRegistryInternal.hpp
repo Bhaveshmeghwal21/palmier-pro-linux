@@ -93,6 +93,8 @@ inline constexpr const char* kAddEffect = "timeline.add_effect";
 inline constexpr const char* kRemoveEffect = "timeline.remove_effect";
 inline constexpr const char* kReorderEffects = "timeline.reorder_effects";
 inline constexpr const char* kSetEffectParameter = "timeline.set_effect_parameter";
+inline constexpr const char* kSetEffectParameterKeyframes =
+    "timeline.set_effect_parameter_keyframes";
 inline constexpr const char* kEditCurvePoint = "timeline.edit_curve_point";
 inline constexpr const char* kSetEffectResource = "timeline.set_effect_resource";
 inline constexpr const char* kAddTransition = "timeline.add_transition";
@@ -220,6 +222,8 @@ Result<Uuid> requireUuid(const Json& in, std::string_view key);
 Result<std::int64_t> requireInt(const Json& in, std::string_view key);
 
 Result<double> requireNumber(const Json& in, std::string_view key);
+ArgSpec keyframesArg();
+Result<std::vector<Keyframe>> requireKeyframes(const Json& in);
 
 Result<std::string> requireString(const Json& in, std::string_view key);
 
@@ -282,6 +286,7 @@ Tool makeAddEffectTool(ProjectSession* session);
 Tool makeRemoveEffectTool(ProjectSession* session);
 Tool makeReorderEffectsTool(ProjectSession* session);
 Tool makeSetEffectParameterTool(ProjectSession* session);
+Tool makeSetEffectParameterKeyframesTool(ProjectSession* session);
 Tool makeSetEffectResourceTool(ProjectSession* session);
 Tool makeEditCurvePointTool(ProjectSession* session);
 Tool makeAddTransitionTool(ProjectSession* session);
@@ -298,6 +303,7 @@ Tool makeListModelsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeTranscribeToCaptionsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook);
+Tool makeTrackPointTool(ProjectSession* session, ToolRegistryHooks::PointTrackingHook hook);
 Tool makeExportTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectCreateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectOpenTool(ProjectSession* session, Tool::Handler hook);

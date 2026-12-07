@@ -1143,10 +1143,10 @@ jobs:
             palmier_services_project_store_tests palmier_services_session_tools_tests \
             palmier_services_mcp_protocol_tests palmier_services_mcp_executor_tests \
             palmier_services_still_frame_capture_tests palmier_ui_shell_tests
-          editing='AgentEditBatch|AgentTimelineRead|ToolRegistrySchema|SlipClipCommand|RollEditCommand'
-          effects='EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ChromaKey|CornerPin|EffectMix|CompositorRender|ProjectStore.*'
+          editing='AgentEditBatch|AgentTimelineRead|AgentEffectAnimation|ToolRegistrySchema|SlipClipCommand|RollEditCommand'
+          effects='EvaluateKeyframeTrack|BezierControlPoints|SetKeyframesCommand|ChromaKey|CornerPin|ShapeMask|EffectMix|CompositorRender|ProjectStore.*'
           media='AudioOnlyAssetTest|AudioGraph|AudioEngine|DecoderClipFrameProvider|MediaToolsTest|MediaRelinkToolsTest'
-          tools='McpProtocolToolsCall|McpToolExecutor|SubtitleImportTools|CaptureContactSheet'
+          tools='McpProtocolToolsCall|McpToolExecutor|SubtitleImportTools|CaptureContactSheet|PointTrackingTool'
           qt='QtMainThreadInvokerTest|FramePreviewEncoder'
           xvfb-run -a ctest --test-dir build-pkg --output-on-failure --no-tests=error \
             -R "^(${editing}|${effects}|${media}|${tools}|${qt})\."
