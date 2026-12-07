@@ -465,6 +465,38 @@ TEST(ToolRegistrySchema, ContactSheetRequiresTwoToSixNonNegativeIntegerPositions
 // schemas left open).
 // ---------------------------------------------------------------------------
 
+Json valueForRequiredArgument(const ArgSpec& spec) {
+    switch (spec.kind) {
+        case JsonKind::String:
+            if (spec.uuid) return Json(Uuid::generateV4().toString());
+            if (!spec.enumValues.empty()) return Json(spec.enumValues.front());
+            return Json(std::string(std::max<std::size_t>(spec.minLength.value_or(1), 1), 'x'));
+        case JsonKind::Integer:
+            return Json(std::max<std::int64_t>(spec.minInt.value_or(1), 1));
+        case JsonKind::Number:
+            return Json(std::max(spec.minNum.value_or(1.0), 1.0));
+        case JsonKind::Bool:
+            return Json(true);
+        case JsonKind::Array: {
+            Json item;
+            if (!spec.objectItemArgs.empty()) {
+                item = Json::object();
+                for (const ArgSpec& field : spec.objectItemArgs) {
+                    if (field.required) item.set(field.name, valueForRequiredArgument(field));
+                }
+            } else if (spec.minIntegerItem) {
+                item = Json(*spec.minIntegerItem);
+            } else {
+                item = Json(Uuid::generateV4().toString());
+            }
+            return Json::array(Json::Array(spec.minLength.value_or(0), item));
+        }
+        case JsonKind::Object:
+            return Json::object();
+    }
+    return Json{};
+}
+
 TEST(ToolRegistrySchema, UndeclaredArgumentsAreRejectedByEveryTool) {
     Uuid trackId, assetId;
     ProjectSession session;
@@ -482,49 +514,7 @@ TEST(ToolRegistrySchema, UndeclaredArgumentsAreRejectedByEveryTool) {
         // plus one undeclared key must be rejected, naming the offending key.
         Json unknown = Json::object();
         for (const ArgSpec& spec : tool.schema.args()) {
-            if (!spec.required) continue;
-            switch (spec.kind) {
-                case JsonKind::String:
-                    // A declared minimum length is part of "its own required
-                    // arguments": `project.create`'s name and the path arguments
-                    // declare one, so the filler honours it.
-                    unknown.set(
-                        spec.name,
-                        spec.uuid
-                            ? Uuid::generateV4().toString()
-                            : (spec.enumValues.empty()
-                                   ? std::string(
-                                         std::max<std::size_t>(spec.minLength.value_or(1), 1), 'x')
-                                   : spec.enumValues.front()));
-                    break;
-                case JsonKind::Integer:
-                    // Likewise for a declared lower bound (`project.create`'s canvas
-                    // dimensions start at 16 pixels).
-                    unknown.set(spec.name, std::max<std::int64_t>(spec.minInt.value_or(1), 1));
-                    break;
-                case JsonKind::Number:
-                    unknown.set(spec.name, std::max<double>(spec.minNum.value_or(1.0), 1.0));
-                    break;
-                case JsonKind::Bool:
-                    unknown.set(spec.name, true);
-                    break;
-                case JsonKind::Array: {
-                    // As for a string's minimum length, a declared minimum item count is part of
-                    // "its own required arguments": timeline.apply_layout's clipIds declares
-                    // minItems 1, so an empty array is not a valid filling of it. Supply
-                    // integers for a bounded integer array and UUID strings otherwise.
-                    Json items = Json::array();
-                    for (std::size_t i = 0; i < spec.minLength.value_or(0); ++i) {
-                        items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
-                                                            : Json(Uuid::generateV4().toString()));
-                    }
-                    unknown.set(spec.name, std::move(items));
-                    break;
-                }
-                case JsonKind::Object:
-                    unknown.set(spec.name, Json::object());
-                    break;
-            }
+            if (spec.required) unknown.set(spec.name, valueForRequiredArgument(spec));
         }
         ASSERT_TRUE(tool.schema.validate(unknown).isOk())
             << tool.name << " rejected its own required arguments";
