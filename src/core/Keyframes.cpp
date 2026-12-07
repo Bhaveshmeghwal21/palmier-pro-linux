@@ -126,7 +126,6 @@ std::optional<double> evaluateKeyframeTrack(const KeyframeTrack& track, Duration
 std::optional<double> evaluateKeyframeTrack(std::span<const Keyframe> keyframes,
                                             Duration position) {
     if (keyframes.empty()) return std::nullopt;
-    if (track.keyframes.size() == 1) return track.keyframes.front().value;
 
     // Outside the keyframed span the nearest value holds, rather than the property falling to an
     // implied zero: a clip keyframed only over its first second should stay where the last keyframe
