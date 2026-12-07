@@ -61,6 +61,7 @@
 #include "core/Result.hpp"
 #include "services/Json.hpp"
 #include "services/MediaImportService.hpp"
+#include "services/PlanarTracker.hpp"
 #include "services/PointTracker.hpp"
 #include "services/ToolSchema.hpp"
 
@@ -185,6 +186,12 @@ struct ToolRegistryHooks {
 
     /// Handles `timeline.track_point` against an immutable project snapshot.
     PointTrackingHook trackPoint;
+
+    using PlanarTrackingHook =
+        std::function<Result<PlanarTrack>(const Project&, const PlanarTrackRequest&)>;
+
+    /// Handles `timeline.track_planar` against an immutable project snapshot.
+    PlanarTrackingHook trackPlanar;
 };
 
 // ---------------------------------------------------------------------------

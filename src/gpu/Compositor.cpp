@@ -966,8 +966,8 @@ Result<RenderedFrame> Compositor::renderAt(const Project& project, Duration posi
             if (effect.parameterKeyframes.empty()) {
                 effectFn_(effect, frame.rgba.data(), frame.width, frame.height);
             } else {
-                effectFn_(evaluateEffect(effect, position), frame.rgba.data(), frame.width,
-                          frame.height);
+                effectFn_(evaluateEffect(effect, *layer.clip, position), frame.rgba.data(),
+                          frame.width, frame.height);
             }
         }
 

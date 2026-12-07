@@ -10,6 +10,8 @@
 // supports a stored version iff the major numbers match and the reader's minor is
 // >= the stored minor.
 //
+// Version 1.12 adds clip- and source-time effect parameter tracks.
+//
 // Version 1.11 adds Effect::parameterKeyframes and the ShapeMask effect.
 //
 // Version 1.10 adds Clip::blendMode. A clip without the field uses Normal. Saving a project
@@ -110,7 +112,7 @@ struct SchemaVersion {
         : major(major_), minor(minor_) {}
 
     /// The schema version this build writes and can fully round-trip.
-    [[nodiscard]] static constexpr SchemaVersion current() noexcept { return SchemaVersion{1, 11}; }
+    [[nodiscard]] static constexpr SchemaVersion current() noexcept { return SchemaVersion{1, 12}; }
 
     /// Can a reader at `reader` load data written at `stored`?
     /// Same major, and the reader is at least as new (minor) as the data.

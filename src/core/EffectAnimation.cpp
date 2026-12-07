@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/Clip.hpp"
+
 namespace palmier {
 
 std::vector<std::string_view> animatableEffectParameters(EffectType type) {
@@ -58,11 +60,17 @@ bool validEffectParameterKeyframes(EffectType type, std::string_view parameter,
            });
 }
 
-Effect evaluateEffect(const Effect& effect, Duration position) {
+Effect evaluateEffect(const Effect& effect, const Clip& clip, Duration position) {
     Effect evaluated{effect.id, effect.type, effect.parameters};
     evaluated.resourcePath = effect.resourcePath;
-    for (const auto& [parameter, keyframes] : effect.parameterKeyframes) {
-        const auto value = evaluateKeyframeTrack(keyframes, position);
+    for (const auto& [parameter, track] : effect.parameterKeyframes) {
+        Duration time = position;
+        if (track.timeDomain == KeyframeTimeDomain::Clip) {
+            time = position - clip.timelineStart;
+        } else if (track.timeDomain == KeyframeTimeDomain::Source) {
+            time = clip.sourcePositionAt(position);
+        }
+        const auto value = evaluateKeyframeTrack(track.points, time);
         if (value && std::isfinite(*value)) {
             evaluated.parameters[parameter] = *value;
         }

@@ -65,10 +65,13 @@ Json serializeEffect(const Effect& effect) {
     }
     out.set("animatableParameters", std::move(animatable));
     Json tracks = Json::object();
-    for (const auto& [parameter, keyframes] : effect.parameterKeyframes) {
-        tracks.set(parameter, serializeKeyframePoints(keyframes));
+    Json domains = Json::object();
+    for (const auto& [parameter, track] : effect.parameterKeyframes) {
+        tracks.set(parameter, serializeKeyframePoints(track.points));
+        domains.set(parameter, Json(keyframeTimeDomainName(track.timeDomain)));
     }
     out.set("parameterKeyframes", std::move(tracks));
+    out.set("parameterKeyframeDomains", std::move(domains));
     return out;
 }
 

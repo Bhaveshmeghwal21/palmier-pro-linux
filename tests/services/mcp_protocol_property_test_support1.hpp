@@ -186,6 +186,7 @@ constexpr std::string_view kTranscribeToCaptions = "timeline.transcribe_to_capti
 constexpr std::string_view kCaptureFrame = "timeline.capture_frame";
 constexpr std::string_view kCaptureContactSheet = "timeline.capture_contact_sheet";
 constexpr std::string_view kTrackPoint = "timeline.track_point";
+constexpr std::string_view kTrackPlanar = "timeline.track_planar";
 constexpr std::string_view kGenerate = "generation.generate";
 constexpr std::string_view kListModels = "generation.list_models";
 constexpr std::string_view kExport = "timeline.export";
@@ -210,7 +211,7 @@ constexpr std::string_view kExport = "timeline.export";
 [[nodiscard]] inline bool isHookBacked(std::string_view tool) {
     return tool == kGenerate || tool == kListModels || tool == kExport || tool == kMediaImport ||
            tool == kMediaRelink || tool == kTranscribeToCaptions || tool == kCaptureFrame ||
-           tool == kCaptureContactSheet || tool == kTrackPoint;
+           tool == kCaptureContactSheet || tool == kTrackPoint || tool == kTrackPlanar;
 }
 
 // ---------------------------------------------------------------------------

@@ -209,13 +209,22 @@ Effect readEffect(const JsonValue& v) {
     fx.resourcePath = optionalString(v, "resourcePath", "");
     if (const JsonValue* tracks = v.find("parameterKeyframes")) {
         requireObject(*tracks, "parameterKeyframes");
-        for (const auto& [parameter, points] : tracks->members) {
-            auto keyframes = readKeyframePoints(points);
-            if (!validEffectParameterKeyframes(fx.type, parameter, keyframes)) {
+        for (const auto& [parameter, value] : tracks->members) {
+            EffectParameterTrack track;
+            if (value.isObject()) {
+                const std::string name = requireString(value, "timeDomain");
+                const auto domain = parseKeyframeTimeDomain(name);
+                if (!domain) fail("unknown keyframe time domain '" + name + "'");
+                track.timeDomain = *domain;
+                track.points = readKeyframePoints(requireMember(value, "points"));
+            } else {
+                track.points = readKeyframePoints(value);
+            }
+            if (!validEffectParameterKeyframes(fx.type, parameter, track.points)) {
                 fail("invalid keyframes or unsupported effect parameter '" + parameter + "'");
             }
-            if (!keyframes.empty()) {
-                fx.parameterKeyframes.emplace(parameter, std::move(keyframes));
+            if (!track.points.empty()) {
+                fx.parameterKeyframes.emplace(parameter, std::move(track));
             }
         }
     }

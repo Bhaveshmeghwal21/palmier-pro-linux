@@ -10,6 +10,8 @@
 
 namespace palmier {
 
+struct Clip;
+
 /// Numeric controls consumed by the built-in renderer that accept keyframes.
 [[nodiscard]] std::vector<std::string_view> animatableEffectParameters(EffectType type);
 
@@ -18,7 +20,7 @@ namespace palmier {
                                                  std::span<const Keyframe> keyframes);
 
 /// Builds a per-frame effect with evaluated values, leaving the editable model untouched.
-[[nodiscard]] Effect evaluateEffect(const Effect& effect, Duration position);
+[[nodiscard]] Effect evaluateEffect(const Effect& effect, const Clip& clip, Duration position);
 
 }  // namespace palmier
 

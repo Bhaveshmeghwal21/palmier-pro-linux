@@ -8,8 +8,9 @@
 #include <utility>
 
 #include "services/StillFrameCapture.hpp"
+#include "services/TrackingPatches.hpp"
 
-namespace palmier::services {
+namespace palmier::services::tracking {
 namespace {
 
 constexpr double kMinCorrelation = 0.70;
@@ -47,27 +48,6 @@ LumaRegion readLuma(const gpu::RenderedFrame& frame, Bounds bounds) {
     return region;
 }
 
-struct Statistics {
-    int sum = 0;
-    int squares = 0;
-
-    void add(int pixel) {
-        sum += pixel;
-        squares += pixel * pixel;
-    }
-
-    // Scaled zero-mean energy. A 21×21 patch's sums fit in int, but their products need 64 bits.
-    [[nodiscard]] double energy(int count) const {
-        return static_cast<double>(count) * squares - static_cast<double>(sum) * sum;
-    }
-};
-
-struct ReferencePatch {
-    std::vector<std::uint8_t> luma;
-    Statistics stats;
-    int edge;
-};
-
 double correlation(const ReferencePatch& reference, const LumaRegion& region, int x, int y) {
     Statistics candidate;
     int dot = 0;
@@ -89,14 +69,41 @@ double correlation(const ReferencePatch& reference, const LumaRegion& region, in
     return covariance / std::sqrt(reference.stats.energy(count) * energy);
 }
 
-PointTrackSample locatePatch(const gpu::RenderedFrame& frame, const ReferencePatch& reference,
-                             PointPixel center, std::int64_t searchRadius) {
+double peakOffset(double left, double middle, double right) {
+    const double curvature = left + right - 2.0 * middle;
+    if (curvature >= -1e-9) return 0.0;
+    return std::clamp(0.5 * (left - right) / curvature, -0.5, 0.5);
+}
+
+}  // namespace
+
+void Statistics::add(int pixel) {
+    sum += pixel;
+    squares += pixel * pixel;
+}
+
+double Statistics::energy(int count) const {
+    // Scaled zero-mean energy. A 21×21 patch's sums fit in int, but their products need 64 bits.
+    return static_cast<double>(count) * squares - static_cast<double>(sum) * sum;
+}
+
+bool patchFits(Resolution canvas, PointPixel center, std::int64_t radius) {
+    const auto [x, y] = center;
+    return x >= radius && x < canvas.width - radius && y >= radius && y < canvas.height - radius;
+}
+
+PatchMatch matchPatch(const gpu::RenderedFrame& frame, const ReferencePatch& reference,
+                      PointPixel center, std::int64_t searchRadius) {
     const auto patchRadius = reference.edge / 2;
     const auto extent = searchRadius + patchRadius;
     const Bounds bounds{std::max<std::int64_t>(0, center.x - extent),
                         std::max<std::int64_t>(0, center.y - extent),
                         std::min<std::int64_t>(frame.width() - 1, center.x + extent),
                         std::min<std::int64_t>(frame.height() - 1, center.y + extent)};
+    if (bounds.right - bounds.left + 1 < reference.edge ||
+        bounds.bottom - bounds.top + 1 < reference.edge) {
+        return {};
+    }
     const LumaRegion region = readLuma(frame, bounds);
     const int columns = region.width - reference.edge + 1;
     const int rows = region.height - reference.edge + 1;
@@ -128,32 +135,37 @@ PointTrackSample locatePatch(const gpu::RenderedFrame& frame, const ReferencePat
     const double peakGap = best - alternative;
     const double confidence =
         std::clamp(std::min(best, peakGap / kFullConfidencePeakGap), 0.0, 1.0);
-    PointTrackSample sample{frame.presentationTime(), std::nullopt, confidence};
-    if (best >= kMinCorrelation && peakGap >= kMinPeakGap) {
-        sample.pixel =
-            PointPixel{bounds.left + bestX + patchRadius, bounds.top + bestY + patchRadius};
+    PatchMatch match{std::nullopt, confidence};
+    if (best < kMinCorrelation || peakGap < kMinPeakGap) return match;
+    match.pixel = PointPixel{bounds.left + bestX + patchRadius, bounds.top + bestY + patchRadius};
+    const auto scoreAt = [&](int x, int y) {
+        return scores[static_cast<std::size_t>(y) * columns + x];
+    };
+    if (bestX > 0 && bestX < columns - 1) {
+        match.offsetX = peakOffset(scoreAt(bestX - 1, bestY), best, scoreAt(bestX + 1, bestY));
     }
-    return sample;
+    if (bestY > 0 && bestY < rows - 1) {
+        match.offsetY = peakOffset(scoreAt(bestX, bestY - 1), best, scoreAt(bestX, bestY + 1));
+    }
+    return match;
 }
 
-Result<ReferencePatch> makeReference(gpu::Compositor& compositor, const Project& project,
-                                     const PointTrackRequest& request) {
-    auto rendered = renderTimelineFrame(compositor, project, request.positions.front());
-    if (rendered.isError()) return err<ReferencePatch>(std::move(rendered).error());
-    const auto radius = request.patchRadius;
-    const auto [x, y] = request.seed;
-    LumaRegion region =
-        readLuma(rendered.value(), {x - radius, y - radius, x + radius, y + radius});
+std::optional<ReferencePatch> makeReferencePatch(const gpu::RenderedFrame& frame, PointPixel center,
+                                                 std::int64_t radius) {
+    const auto [x, y] = center;
+    LumaRegion region = readLuma(frame, {x - radius, y - radius, x + radius, y + radius});
     ReferencePatch reference{std::move(region.pixels), {}, region.width};
     for (int pixel : reference.luma) reference.stats.add(pixel);
     const auto count = static_cast<int>(reference.luma.size());
     if (reference.stats.energy(count) < kMinVariance * count * count) {
-        return err<ReferencePatch>(failedPrecondition("the seed patch has insufficient texture"));
+        return std::nullopt;
     }
     return reference;
 }
 
-}  // namespace
+}  // namespace palmier::services::tracking
+
+namespace palmier::services {
 
 Result<PointTrack> trackPoint(gpu::Compositor& compositor, const Project& project,
                               const PointTrackRequest& request) {
@@ -173,15 +185,21 @@ Result<PointTrack> trackPoint(gpu::Compositor& compositor, const Project& projec
         request.searchRadius > kPointTrackMaxSearchRadius) {
         return err<PointTrack>(invalidArgument("point tracking radii are out of range"));
     }
-    const auto radius = request.patchRadius;
-    const auto [x, y] = request.seed;
-    if (x < radius || x >= project.canvas.width - radius || y < radius ||
-        y >= project.canvas.height - radius) {
+    if (!tracking::patchFits(project.canvas, request.seed, request.patchRadius)) {
         return err<PointTrack>(invalidArgument("the seed patch must fit inside the canvas"));
     }
 
-    auto reference = makeReference(compositor, project, request);
-    if (reference.isError()) return err<PointTrack>(std::move(reference).error());
+    const auto reference = [&]() -> Result<std::optional<tracking::ReferencePatch>> {
+        auto rendered = renderTimelineFrame(compositor, project, positions.front());
+        if (rendered.isError()) {
+            return err<std::optional<tracking::ReferencePatch>>(std::move(rendered).error());
+        }
+        return tracking::makeReferencePatch(rendered.value(), request.seed, request.patchRadius);
+    }();
+    if (reference.isError()) return err<PointTrack>(reference.error());
+    if (!reference.value()) {
+        return err<PointTrack>(failedPrecondition("the seed patch has insufficient texture"));
+    }
     PointTrack track{project.canvas, positions.front(), {}};
     track.samples.reserve(positions.size());
     track.samples.push_back({positions.front(), request.seed, 1.0});
@@ -190,8 +208,9 @@ Result<PointTrack> trackPoint(gpu::Compositor& compositor, const Project& projec
         if (const auto& previous = track.samples.back().pixel; previous) {
             auto rendered = renderTimelineFrame(compositor, project, positions[i]);
             if (rendered.isError()) return err<PointTrack>(std::move(rendered).error());
-            sample =
-                locatePatch(rendered.value(), reference.value(), *previous, request.searchRadius);
+            const auto match = tracking::matchPatch(rendered.value(), *reference.value(), *previous,
+                                                    request.searchRadius);
+            sample = {rendered.value().presentationTime(), match.pixel, match.confidence};
             if (sample.pixel) track.trackedThrough = positions[i];
         }
         track.samples.push_back(sample);

@@ -90,11 +90,19 @@ enum class EffectType {
     Custom,
 };
 
+struct EffectParameterTrack {
+    KeyframeTimeDomain timeDomain = KeyframeTimeDomain::Timeline;
+    std::vector<Keyframe> points;
+
+    [[nodiscard]] friend bool operator==(const EffectParameterTrack&,
+                                         const EffectParameterTrack&) = default;
+};
+
 struct Effect {
     Uuid id;  ///< Stable per-effect identity.
     EffectType type = EffectType::Custom;
     std::map<std::string, double> parameters;  ///< Named scalar parameters.
-    std::map<std::string, std::vector<Keyframe>> parameterKeyframes;  ///< Timeline-time tracks.
+    std::map<std::string, EffectParameterTrack> parameterKeyframes;
 
     /// Path to an external resource this effect needs, or empty for none.
     ///

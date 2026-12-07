@@ -297,11 +297,21 @@ private:
         }
         case JsonKind::Array: {
             Json items = Json::array();
-            const std::size_t count = *rc::gen::inRange<std::size_t>(
-                spec.minLength.value_or(0), std::min<std::size_t>(spec.maxLength.value_or(3), 3) + 1);
+            const std::size_t minimum = spec.minLength.value_or(0);
+            const std::size_t maximum =
+                std::max(minimum, std::min<std::size_t>(spec.maxLength.value_or(3), 3));
+            const std::size_t count = *rc::gen::inRange<std::size_t>(minimum, maximum + 1);
             for (std::size_t i = 0; i < count; ++i) {
-                items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
-                                                    : Json(drawUuidString(pool)));
+                if (!spec.objectItemArgs.empty()) {
+                    Json item = Json::object();
+                    for (const auto& field : spec.objectItemArgs) {
+                        if (field.required) item.set(field.name, validValue(field, pool));
+                    }
+                    items.push_back(std::move(item));
+                } else {
+                    items.push_back(spec.minIntegerItem ? Json(*spec.minIntegerItem)
+                                                        : Json(drawUuidString(pool)));
+                }
             }
             return items;
         }

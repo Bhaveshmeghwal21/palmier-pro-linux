@@ -304,6 +304,7 @@ Tool makeTranscribeToCaptionsTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureFrameTool(ProjectSession* session, Tool::Handler hook);
 Tool makeCaptureContactSheetTool(ProjectSession* session, Tool::Handler hook);
 Tool makeTrackPointTool(ProjectSession* session, ToolRegistryHooks::PointTrackingHook hook);
+Tool makeTrackPlanarTool(ProjectSession* session, ToolRegistryHooks::PlanarTrackingHook hook);
 Tool makeExportTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectCreateTool(ProjectSession* session, Tool::Handler hook);
 Tool makeProjectOpenTool(ProjectSession* session, Tool::Handler hook);

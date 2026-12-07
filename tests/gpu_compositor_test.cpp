@@ -169,7 +169,7 @@ TEST(CompositorRender, AnimatesEffectMixAtTheRequestedTimelinePosition) {
     compositor.setFrameProvider(solidProvider(4, 4, source));
     Effect inversion = Effect::invertColors();
     inversion.parameters["mix"] = 0.25;
-    inversion.parameterKeyframes["mix"] = {
+    inversion.parameterKeyframes["mix"].points = {
         {Duration::fromSeconds(1.0), 0.0},
         {Duration::fromSeconds(2.0), 1.0, Interpolation::Hold},
         {Duration::fromSeconds(3.0), 0.0},
@@ -190,6 +190,46 @@ TEST(CompositorRender, AnimatesEffectMixAtTheRequestedTimelinePosition) {
     ASSERT_TRUE(afterward.isOk());
     EXPECT_EQ(firstPixel(afterward.value()), source);
     EXPECT_DOUBLE_EQ(project.tracks[0].clips[0].effects[0].parameters.at("mix"), 0.25);
+}
+
+TEST(CompositorRender, AttachedEffectAnimationUsesTheClipOrSourceClockAfterMoving) {
+    auto context = GpuContext::softwareFallback();
+    Compositor compositor(context);
+    const RgbaColor source{20, 60, 100, 255};
+    const RgbaColor inverted{235, 195, 155, 255};
+    compositor.setFrameProvider(solidProvider(4, 4, source));
+    const RenderTarget target(4, 4);
+    const auto sec = [](double time) { return Duration::fromSeconds(time); };
+    Project project = makeProject({makeVideoTrack({makeClip(1.0, {Effect::invertColors()})})});
+    Clip& clip = project.tracks.front().clips.front();
+    clip.sourceIn = sec(2);
+    clip.speed = 2.0;
+    auto& animation = clip.effects.front().parameterKeyframes["mix"];
+    animation.points = {{sec(0), 0.0, Interpolation::Hold}, {sec(4), 1.0}};
+    const auto expectPixel = [&](double time, RgbaColor expected) {
+        const auto frame = compositor.renderAt(project, sec(time), target);
+        ASSERT_TRUE(frame.isOk());
+        EXPECT_EQ(firstPixel(frame.value()), expected) << "at " << time << " seconds";
+    };
+
+    animation.timeDomain = KeyframeTimeDomain::Source;
+    clip.timelineStart = sec(4);
+    expectPixel(4.75, source);    // at source time 3.5
+    expectPixel(5.25, inverted);  // at source time 4.5
+    clip.timelineStart = sec(10);
+    expectPixel(10.75, source);
+    expectPixel(11.25, inverted);
+    clip.timelineStart = sec(11);
+    clip.sourceIn = sec(4);  // same source and timeline pair in the shortened clip
+    expectPixel(11.25, inverted);
+
+    animation.timeDomain = KeyframeTimeDomain::Clip;
+    animation.points.back().time = sec(0.5);
+    expectPixel(11.25, source);
+    expectPixel(11.75, inverted);
+    clip.timelineStart = sec(16);
+    expectPixel(16.25, source);
+    expectPixel(16.75, inverted);
 }
 
 TEST(CompositorRender, ClipBlendModesCombineSourceAndBackdropChannels) {

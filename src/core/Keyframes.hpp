@@ -13,23 +13,47 @@
 // part is what makes the feature additive — a clip with no keyframes behaves exactly as before, so
 // nothing that predates this needs to know it exists.
 //
-// Times are TIMELINE positions, not offsets into the clip, and so are independent of the clip's
-// speed: moving a clip does not move its keyframes relative to the cut, and changing its speed does
-// not redistribute them. That is the same convention transitions use, and it keeps a keyframe's
-// meaning ("at this moment in the edit") stable under every operation that does not move the clip.
+// Clip property tracks use timeline positions independent of the clip's speed. Effects can
+// also use a clip or source clock, selected separately for each parameter track.
 
 #ifndef PALMIER_CORE_KEYFRAMES_HPP
 #define PALMIER_CORE_KEYFRAMES_HPP
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/Duration.hpp"
 
 namespace palmier {
+
+enum class KeyframeTimeDomain { Timeline, Clip, Source };
+
+inline constexpr std::array<std::pair<KeyframeTimeDomain, std::string_view>, 3>
+    kKeyframeTimeDomains{{
+        {KeyframeTimeDomain::Timeline, "timeline"},
+        {KeyframeTimeDomain::Clip, "clip"},
+        {KeyframeTimeDomain::Source, "source"},
+    }};
+
+[[nodiscard]] constexpr std::string_view keyframeTimeDomainName(KeyframeTimeDomain domain) {
+    for (const auto& [candidate, name] : kKeyframeTimeDomains) {
+        if (candidate == domain) return name;
+    }
+    return "timeline";
+}
+
+[[nodiscard]] constexpr std::optional<KeyframeTimeDomain> parseKeyframeTimeDomain(
+    std::string_view name) {
+    for (const auto& [domain, candidate] : kKeyframeTimeDomains) {
+        if (candidate == name) return domain;
+    }
+    return std::nullopt;
+}
 
 /// A per-clip property that can be animated.
 ///
@@ -90,7 +114,7 @@ struct BezierControlPoints {
 
 /// One point on an animated property.
 struct Keyframe {
-    /// Timeline position at which the property holds `value`.
+    /// Time at which the property holds `value`, in the track's time domain.
     Duration time{Duration::zero()};
     double value{0.0};
     /// How the value travels from HERE to the next keyframe. Held on the earlier keyframe of each

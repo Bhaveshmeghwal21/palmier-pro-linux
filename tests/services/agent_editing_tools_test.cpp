@@ -103,6 +103,8 @@ TEST(AgentEffectAnimation, BatchReadAndSaveRoundTripAnEditableParameterTrack) {
     const auto& effect = renderedClip.find("effects")->asArray().at(0);
     EXPECT_EQ(effect.find("animatableParameters")->asArray().at(1).asString(), "amount");
     EXPECT_EQ(*effect.find("parameterKeyframes")->find("amount"), points);
+    ASSERT_NE(effect.find("parameterKeyframeDomains"), nullptr);
+    EXPECT_EQ(effect.find("parameterKeyframeDomains")->stringOr("amount"), "timeline");
     EXPECT_DOUBLE_EQ(effect.find("parameters")->doubleOr("amount"), 0.25);
 
     const auto snapshot = session.engine().snapshot();
@@ -126,6 +128,76 @@ TEST(AgentEffectAnimation, BatchReadAndSaveRoundTripAnEditableParameterTrack) {
     EXPECT_TRUE(session.engine().undo().changed());
     EXPECT_TRUE(
         session.engine().snapshot().tracks[0].clips[0].effects[0].parameterKeyframes.empty());
+}
+
+TEST(AgentEffectAnimation, RetainsEachTracksTimeDomainOnSaveAndUndo) {
+    ProjectSession session;
+    Project project = session.engine().snapshot();
+    project.version = SchemaVersion{1, 11};
+    project.assets.emplace_back(Uuid::generateV4(), "/media/domain-fixture.mp4");
+    Clip clip;
+    clip.id = Uuid::generateV4();
+    clip.assetRef = project.assets.front();
+    clip.sourceIn = Duration::fromSeconds(2.0);
+    clip.sourceOut = Duration::fromSeconds(5.0);
+    clip.effects.push_back(Effect::brightness(0.25));
+    Track track;
+    track.id = Uuid::generateV4();
+    track.clips.push_back(clip);
+    project.tracks.push_back(std::move(track));
+    ASSERT_TRUE(session.engine().reset(std::move(project)).isOk());
+    const ToolRegistry registry = buildDefaultToolRegistry(session);
+    constexpr auto kTool = "timeline.set_effect_parameter_keyframes";
+    const Json points =
+        Json::array({Json::object({{"timeNs", std::int64_t{2'000'000'000}}, {"value", 0.5}})});
+    Json set = Json::object({{"clipId", clip.id.toString()},
+                             {"effectId", clip.effects.front().id.toString()},
+                             {"parameter", "amount"},
+                             {"timeDomain", "source"},
+                             {"keyframes", points}});
+    auto applied = registry.invoke(kTool, set);
+    ASSERT_TRUE(applied.isOk()) << applied.error().message();
+    EXPECT_EQ(applied.value().stringOr("timeDomain"), "source");
+
+    set.set("parameter", "mix");
+    set.set("timeDomain", "clip");
+    ASSERT_TRUE(registry.invoke(kTool, set).isOk());
+    const auto document = serializeProject(session.engine().snapshot());
+    const auto loaded = deserializeProject(document);
+    ASSERT_TRUE(loaded.isOk()) << loaded.error().message();
+    EXPECT_EQ(loaded.value().version, (SchemaVersion{1, 12}));
+    EXPECT_EQ(serializeProject(loaded.value()), document);
+    ASSERT_TRUE(session.engine().reset(loaded.value()).isOk());
+
+    const auto read = [&] {
+        const auto result = registry.invoke("timeline.read", Json::object());
+        if (result.isError()) {
+            ADD_FAILURE() << result.error().message();
+            return Json::object();
+        }
+        return result.value()
+            .find("tracks")
+            ->asArray()
+            .at(0)
+            .find("clips")
+            ->asArray()
+            .at(0)
+            .find("effects")
+            ->asArray()
+            .at(0);
+    };
+    auto effect = read();
+    ASSERT_NE(effect.find("parameterKeyframeDomains"), nullptr);
+    EXPECT_EQ(effect.find("parameterKeyframeDomains")->stringOr("amount"), "source");
+    EXPECT_EQ(effect.find("parameterKeyframeDomains")->stringOr("mix"), "clip");
+
+    set.set("timeDomain", "relative");
+    EXPECT_TRUE(registry.invoke(kTool, set).isError());
+    EXPECT_EQ(serializeProject(session.engine().snapshot()), document);
+    set.set("timeDomain", "timeline");
+    ASSERT_TRUE(registry.invoke(kTool, set).isOk());
+    EXPECT_TRUE(session.engine().undo().changed());
+    EXPECT_EQ(serializeProject(session.engine().snapshot()), document);
 }
 
 TEST(AgentEditBatch, CommitsOnceAndOneUndoRevertsAllEdits) {

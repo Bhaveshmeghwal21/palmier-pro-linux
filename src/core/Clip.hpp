@@ -131,6 +131,11 @@ struct Clip {
     /// End position on the timeline: timelineStart + duration().
     [[nodiscard]] Duration timelineEnd() const noexcept { return timelineStart + duration(); }
 
+    /// Media time played at a timeline position, including the in-point and playback speed.
+    [[nodiscard]] constexpr Duration sourcePositionAt(Duration position) const noexcept {
+        return sourceIn + sourceDeltaForTimeline(position - timelineStart, speed);
+    }
+
     /// True iff this clip is a text clip (Requirement 9) rather than a media
     /// clip. A short, self-documenting alternative to spelling out
     /// `textStyle.has_value()` at every call site that needs to branch on it.

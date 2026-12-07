@@ -126,7 +126,8 @@ Each `effects` entry: `id` (string), `type` (string), `parameters` (object of na
 Its `animatableParameters` array lists numeric controls accepted by
 `timeline.set_effect_parameter_keyframes`. Its `parameterKeyframes` object maps each animated
 parameter to an array of points in the same format accepted by that tool. The object is empty
-when the effect has no animation.
+when the effect has no animation. `parameterKeyframeDomains` maps each animated parameter to
+`timeline`, `clip`, or `source`. Send the corresponding domain when replacing its points.
 A transition object: `id` (string), `kind` (string), `durationNs` (integer).
 
 Each `keyframes` entry contains a `property` and an array of `keyframes`. Supply those fields
@@ -829,14 +830,42 @@ the same track, and the edit is undoable, including inside `edit.apply_batch`.
 | `effectId` | string *uuid* | **yes** | |
 | `parameter` | string | **yes** | One of the effect's `animatableParameters` in `timeline.read`. |
 | `keyframes` | array | **yes** | Objects with integer `timeNs` ≥ 0, numeric `value`, optional `interpolation`, and `bezier` for Bézier segments. An empty array clears the track. |
+| `timeDomain` | string | no | `timeline` (default), `clip`, `source` |
 
-Times are absolute timeline positions. Points stay at those positions if the clip moves.
+- `timeline` uses absolute timeline positions. The animation stays at those positions when the
+  clip moves.
+- `clip` measures elapsed timeline time from the clip's current leading edge. Moving the clip
+  carries the animation with it. A trim or split that creates a new leading edge restarts this
+  clock there. Use this for an entrance timed from the start of a clip.
+- `source` uses timestamps from the start of the source media, including the clip's in-point
+  and playback speed. The animation follows the same source frames through moves, trims, splits,
+  and speed changes. Use this for a mask or correction that follows footage on that clip.
+
 The point format and interpolation modes are the same as in `timeline.set_keyframes`.
 The most recent entry at a duplicate time wins. Before the first point and after the last point
 the closest value holds. Clearing the track restores the effect's static parameter or default.
-Project files that use effect parameter tracks require schema 1.11.
+Project files using clip or source time require schema 1.12. Timeline-only effect tracks retain
+their existing 1.11 representation.
 
-Result: `clipId` (string), `effectId` (string), `parameter` (string), `keyframeCount` (integer), *(command result)*.
+Result: `clipId` (string), `effectId` (string), `parameter` (string), `timeDomain` (string), `keyframeCount` (integer), *(command result)*.
+
+### Drive a corner pin from a planar track
+
+For an untransformed overlay that fills the canvas, add a `corner_pin` effect and mute the
+overlay track before measuring the plate with `timeline.track_planar`.
+
+1. Read the tracked samples in timeline order. Check for lost samples before applying them.
+2. Convert each corner from a canvas pixel-center index to the normalized coordinates of the
+   overlay. For a full-canvas overlay, use `(x + 0.5) / width` and `(y + 0.5) / height`.
+   An overlay with a separate transform, crop, or aspect fit requires the corresponding
+   conversion to its pre-transform image coordinates.
+3. Use clip time for the overlay to carry the pin along when moved. Subtract the overlay's
+   `timelineStartNs` from each sample's `positionNs` and keep samples inside its timeline span.
+4. Set the matching `topLeftX`, `topLeftY`, `topRightX`, `topRightY`, `bottomRightX`,
+   `bottomRightY`, `bottomLeftX`, and `bottomLeftY` tracks. Apply all eight tracks and unmute
+   the overlay in one `edit.apply_batch`, using the tracker's revision to detect intervening edits.
+5. Capture frames across the shot to check alignment. Revise the affected points in the
+   existing tracks if the overlay drifts.
 
 ## `timeline.edit_curve_point`
 
@@ -1250,6 +1279,41 @@ For subsequent matches, the score ranges from 0 to 1 based on pattern similarity
 best match outranks competing locations. A weak or ambiguous match has `lost` set to `true` and
 null coordinates. Later samples are marked lost with confidence 0. The tool leaves the project
 revision and undo history intact.
+
+## `timeline.track_planar`
+
+Track a flat surface through the composited timeline using a convex quadrilateral on the seed
+frame. The tracker selects up to nine textured patches fully inside the quad and estimates a
+projective transform from their matches. The projected corners can follow perspective changes
+and remain usable when a minority of anchors are occluded or move independently of the plane.
+
+| Argument | Type | Required | Accepted values |
+|---|---|---|---|
+| `positionsNs` | array | **yes** | 2–24 strictly increasing non-negative integer nanosecond positions. The first position is the seed frame. |
+| `corners` | array | **yes** | Four objects with non-negative integer `x` and `y` pixel indices inside the full canvas. Order is top left, top right, bottom right, bottom left, clockwise. |
+| `patchRadius` | integer | no | 2–10 canvas pixels. Defaults to 6. |
+| `searchRadius` | integer | no | 1–48 canvas pixels on each axis from each anchor's last projected position. Defaults to 24. |
+
+Choose a surface with distinctive texture distributed across the quad and sample frequently
+enough that features stay in the search window. Each tracked frame needs at least four usable
+matches and a majority of the original anchors. The tool returns an error when the seed lacks
+usable texture or a frame fails to render. Large changes in scale, rotation or appearance can
+cause loss because the matches use luminance patches from the seed frame.
+
+| Field | Type | Notes |
+|---|---|---|
+| `revision` | integer | Project revision rendered for the track |
+| `width` | integer | Full canvas width in pixels |
+| `height` | integer | Full canvas height in pixels |
+| `trackedThroughNs` | integer | Last successful timestamp, including the seed |
+| `samples` | array | One entry per requested timestamp, in request order |
+
+Each sample contains `positionNs`, `corners`, `confidence`, and `lost`. A successful sample's
+four `{x, y}` corners follow the seed order and can be fractional or outside the canvas. The seed
+has confidence 1. Subsequent confidence scores reflect match strength and the fraction of
+anchors supporting the transform. An unusable fit sets `lost` to `true`, `corners` to null, and
+`confidence` to 0 for that sample and all following samples. The tool leaves the project revision
+and undo history intact.
 
 ## `timeline.export`
 

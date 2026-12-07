@@ -71,8 +71,7 @@ namespace palmier::media {
 /// playback transport and the export planner reason about the same arithmetic.
 [[nodiscard]] constexpr Duration clipSourcePosition(const Clip& clip,
                                                     Duration timelinePosition) noexcept {
-    return clip.sourceIn +
-           sourceDeltaForTimeline(timelinePosition - clip.timelineStart, clip.speed);
+    return clip.sourcePositionAt(timelinePosition);
 }
 
 /// Configuration of a DecoderClipFrameProvider. Declared at namespace scope (and

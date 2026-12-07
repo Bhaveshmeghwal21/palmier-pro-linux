@@ -425,13 +425,14 @@ Result<void> ReorderEffectsCommand::revert(Project& project) {
 // SetEffectParameterKeyframesCommand
 // ===========================================================================
 
-SetEffectParameterKeyframesCommand::SetEffectParameterKeyframesCommand(
-    ClipId clipId, Uuid effectId, std::string parameter, std::vector<Keyframe> keyframes)
+SetEffectParameterKeyframesCommand::SetEffectParameterKeyframesCommand(ClipId clipId, Uuid effectId,
+                                                                       std::string parameter,
+                                                                       EffectParameterTrack track)
     : clipId_(clipId),
       effectId_(effectId),
       parameter_(std::move(parameter)),
-      keyframes_(std::move(keyframes)) {
-    sortKeyframes(keyframes_);
+      track_(std::move(track)) {
+    sortKeyframes(track_.points);
 }
 
 Result<void> SetEffectParameterKeyframesCommand::apply(Project& project) {
@@ -439,7 +440,7 @@ Result<void> SetEffectParameterKeyframesCommand::apply(Project& project) {
         findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
     if (!found) return err(found.error());
     Effect& effect = *found.value();
-    if (!validEffectParameterKeyframes(effect.type, parameter_, keyframes_)) {
+    if (!validEffectParameterKeyframes(effect.type, parameter_, track_.points)) {
         return err(invalidArgument("SetEffectParameterKeyframesCommand: invalid keyframes or "
                                    "unsupported effect parameter '" +
                                    parameter_ + "'"));
@@ -448,12 +449,12 @@ Result<void> SetEffectParameterKeyframesCommand::apply(Project& project) {
     if (const auto prior = tracks.find(parameter_); prior != tracks.end()) {
         prior_ = prior->second;
     } else {
-        prior_.clear();
+        prior_.reset();
     }
-    if (keyframes_.empty()) {
+    if (track_.points.empty()) {
         tracks.erase(parameter_);
     } else {
-        tracks[parameter_] = keyframes_;
+        tracks[parameter_] = track_;
     }
     captured_ = true;
     return ok();
@@ -467,10 +468,10 @@ Result<void> SetEffectParameterKeyframesCommand::revert(Project& project) {
         findEffect(project, clipId_, effectId_, "SetEffectParameterKeyframesCommand");
     if (!found) return err(found.error());
     auto& tracks = found.value()->parameterKeyframes;
-    if (prior_.empty()) {
+    if (!prior_) {
         tracks.erase(parameter_);
     } else {
-        tracks[parameter_] = prior_;
+        tracks[parameter_] = *prior_;
     }
     return ok();
 }

@@ -18,6 +18,7 @@ add_library(palmier_services
     KeyMomentDetector.cpp
     KeyMomentMarkers.cpp
     LocalizationManager.cpp
+    PlanarTracker.cpp
     PointTracker.cpp
     ProjectSaveService.cpp
     ${PALMIER_PROJECT_STORE_SOURCES}

@@ -168,6 +168,7 @@ ToolRegistry buildDefaultToolRegistry(ProjectSession* session, ToolRegistryHooks
     registry.add(
         detail::makeCaptureContactSheetTool(session, std::move(hooks.captureContactSheet)));
     registry.add(detail::makeTrackPointTool(session, std::move(hooks.trackPoint)));
+    registry.add(detail::makeTrackPlanarTool(session, std::move(hooks.trackPlanar)));
     registry.add(detail::makeExportTool(session, std::move(hooks.exportTimeline)));
     return registry;
 }

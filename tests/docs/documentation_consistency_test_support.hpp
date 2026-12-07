@@ -285,6 +285,14 @@ public:
                                         {{request.positions.front(), request.seed, 1.0},
                                          {request.positions.back(), std::nullopt, 0.0}}};
         };
+        hooks.trackPlanar = [](const Project& project,
+                               const services::PlanarTrackRequest& request) {
+            const services::PlanarQuad corners{{{25, 25}, {75, 25}, {75, 75}, {25, 75}}};
+            return services::PlanarTrack{project.canvas,
+                                         request.positions.front(),
+                                         {{request.positions.front(), corners, 1.0},
+                                          {request.positions.back(), std::nullopt, 0.0}}};
+        };
         registry_ = services::buildDefaultToolRegistry(session_, std::move(hooks));
     }
 
@@ -736,6 +744,13 @@ private:
     observer.run("timeline.track_point",
                  services::Json::object(
                      {{"positionsNs", services::Json::array({0, kSecond})}, {"x", 25}, {"y", 25}}));
+    using services::Json;
+    observer.run("timeline.track_planar",
+                 Json::object({{"positionsNs", Json::array({0, kSecond})},
+                               {"corners", Json::array({Json::object({{"x", 25}, {"y", 25}}),
+                                                        Json::object({{"x", 75}, {"y", 25}}),
+                                                        Json::object({{"x", 75}, {"y", 75}}),
+                                                        Json::object({{"x", 25}, {"y", 75}})})}}));
 
     observer.run("timeline.delete_clip", with("clipId", services::Json(secondClip)));
     observer.run("edit.undo", object());

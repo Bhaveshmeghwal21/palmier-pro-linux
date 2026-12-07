@@ -243,7 +243,8 @@ std::vector<ToolExpectation> expectedSurface() {
          {{"clipId", "string", true},
           {"effectId", "string", true},
           {"parameter", "string", true},
-          {"keyframes", "array", true}}},
+          {"keyframes", "array", true},
+          {"timeDomain", "string", false}}},
         // Tone-curve control points (monitoring-and-grading Requirement 5.7). index/x/y
         // are declared optional because which of them is required depends on
         // `operation`'s value, which the vocabulary cannot express; that gap is
@@ -344,6 +345,11 @@ std::vector<ToolExpectation> expectedSurface() {
          {{"positionsNs", "array", true},
           {"x", "integer", true},
           {"y", "integer", true},
+          {"patchRadius", "integer", false},
+          {"searchRadius", "integer", false}}},
+        {"timeline.track_planar",
+         {{"positionsNs", "array", true},
+          {"corners", "array", true},
           {"patchRadius", "integer", false},
           {"searchRadius", "integer", false}}},
         // Task 9.7 — `timeline.export` is now wired to services::ExportCoordinator,

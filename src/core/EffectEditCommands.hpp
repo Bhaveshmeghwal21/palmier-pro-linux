@@ -116,12 +116,12 @@ private:
 class SetEffectParameterKeyframesCommand final : public EditCommand {
 public:
     SetEffectParameterKeyframesCommand(ClipId clipId, Uuid effectId, std::string parameter,
-                                       std::vector<Keyframe> keyframes);
+                                       EffectParameterTrack track);
 
     [[nodiscard]] std::string_view name() const noexcept override {
         return "SetEffectParameterKeyframes";
     }
-    [[nodiscard]] std::size_t keyframeCount() const noexcept { return keyframes_.size(); }
+    [[nodiscard]] std::size_t keyframeCount() const noexcept { return track_.points.size(); }
     [[nodiscard]] Result<void> apply(Project& project) override;
     [[nodiscard]] Result<void> revert(Project& project) override;
 
@@ -129,8 +129,8 @@ private:
     ClipId clipId_;
     Uuid effectId_;
     std::string parameter_;
-    std::vector<Keyframe> keyframes_;
-    std::vector<Keyframe> prior_;
+    EffectParameterTrack track_;
+    std::optional<EffectParameterTrack> prior_;
     bool captured_ = false;
 };
 

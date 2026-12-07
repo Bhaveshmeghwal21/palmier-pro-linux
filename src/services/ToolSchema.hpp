@@ -30,6 +30,7 @@
 //   minLength/maxLength  -> "minLength"/"maxLength" for a string argument;
 //                           "minItems"/"maxItems" for an array argument.
 //   minIntegerItem      -> "items" with an integer type and a lower bound.
+//   objectItemArgs      -> "items" with a closed object schema, when provided.
 //   enumValues           -> "enum" for a string argument (a closed value set).
 //   uuid                 -> "format": "uuid"; the value must parse as a canonical
 //                           UUID string (core::Uuid::parse).
@@ -90,6 +91,7 @@ struct ArgSpec {
     std::vector<std::string>    enumValues;   ///< closed value set (string kind)
     bool         uuid = false;                ///< canonical UUID string
     std::optional<std::int64_t> minIntegerItem;  ///< minimum for every integer array item
+    std::vector<ArgSpec> objectItemArgs;         ///< fields of each object array item
 };
 
 // ---------------------------------------------------------------------------

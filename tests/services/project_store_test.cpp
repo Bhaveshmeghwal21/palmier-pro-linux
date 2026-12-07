@@ -363,8 +363,8 @@ TEST(ProjectStore, LegacyLinearAndSmoothKeyframesLoadWithoutBezierHandles) {
 }
 
 TEST(ProjectStore, WritesTheCurrentSchemaVersion) {
-    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 11));
-    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.11\""),
+    EXPECT_EQ(SchemaVersion::current(), SchemaVersion(1, 12));
+    EXPECT_NE(serializeProject(makeSampleProject()).find("\"version\": \"1.12\""),
               std::string::npos);
 }
 

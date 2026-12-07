@@ -105,6 +105,12 @@ struct LengthKeywords {
     return spec.kind == JsonKind::String && spec.uuid;
 }
 
+ToolSchema objectItemSchema(const ArgSpec& spec) {
+    ToolSchema schema;
+    for (const ArgSpec& field : spec.objectItemArgs) schema.arg(field);
+    return schema;
+}
+
 /// "a, b, c" — the accepted values, for a rejection message.
 [[nodiscard]] std::string joinValues(const std::vector<std::string>& values) {
     std::string out;
@@ -177,7 +183,9 @@ Json ToolSchema::toJsonSchema() const {
         if (uuidApplies(spec)) {
             property.set("format", "uuid");
         }
-        if (spec.kind == JsonKind::Array && spec.minIntegerItem) {
+        if (spec.kind == JsonKind::Array && !spec.objectItemArgs.empty()) {
+            property.set("items", objectItemSchema(spec).toJsonSchema());
+        } else if (spec.kind == JsonKind::Array && spec.minIntegerItem) {
             property.set("items",
                          Json::object({{"type", "integer"}, {"minimum", *spec.minIntegerItem}}));
         }
@@ -287,10 +295,21 @@ Result<void> ToolSchema::validate(const Json& input) const {
                                       keywords->unit));
             }
         }
-        if (spec.kind == JsonKind::Array && spec.minIntegerItem &&
-            std::any_of(value->asArray().begin(), value->asArray().end(), [&](const Json& item) {
-                return !item.isInt() || item.asInt() < *spec.minIntegerItem;
-            })) {
+        if (spec.kind == JsonKind::Array && !spec.objectItemArgs.empty()) {
+            const auto itemSchema = objectItemSchema(spec);
+            const auto& items = value->asArray();
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (const auto valid = itemSchema.validate(items[i]); valid.isError()) {
+                    return err(makeError(valid.error().code(),
+                                         "field '" + spec.name + "[" + std::to_string(i) +
+                                             "]': " + valid.error().message()));
+                }
+            }
+        } else if (spec.kind == JsonKind::Array && spec.minIntegerItem &&
+                   std::any_of(value->asArray().begin(), value->asArray().end(),
+                               [&](const Json& item) {
+                                   return !item.isInt() || item.asInt() < *spec.minIntegerItem;
+                               })) {
             return err(invalidArgument("field '" + spec.name + "' must contain integers >= " +
                                        std::to_string(*spec.minIntegerItem)));
         }

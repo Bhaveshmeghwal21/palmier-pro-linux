@@ -388,6 +388,10 @@ ApplicationComposition::ApplicationComposition(AppConfig config)
                            const Project& project, const services::PointTrackRequest& request) {
         return services::trackPoint(*compositor, project, request);
     };
+    hooks.trackPlanar = [compositor = compositor_.get()](
+                            const Project& project, const services::PlanarTrackRequest& request) {
+        return services::trackPlanar(*compositor, project, request);
+    };
     hooks.exportTimeline =
         services::makeExportToolHandler(*exportCoordinator_, *session_, config.exportToolOptions);
     hooks.importMedia = [service = mediaImportService_.get()](const std::filesystem::path& path) {

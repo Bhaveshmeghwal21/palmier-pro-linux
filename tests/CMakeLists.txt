@@ -1686,6 +1686,7 @@ add_executable(palmier_app_composition_tests
     # the hook's OWN construction still calls captureFrame's declaration, so
     # its definition must link), for the identical standalone-source reason.
     "${PROJECT_SOURCE_DIR}/src/services/StillFrameCapture.cpp"
+    "${PROJECT_SOURCE_DIR}/src/services/PlanarTracker.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/PointTracker.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/LocalizationManager.cpp")
 target_include_directories(palmier_app_composition_tests PRIVATE
@@ -2945,6 +2946,7 @@ palmier_register_test(palmier_services_caption_export_tests)
 # ---------------------------------------------------------------------------
 add_executable(palmier_services_still_frame_capture_tests
     services/still_frame_capture_test.cpp
+    services/planar_tracking_test.cpp
     services/point_tracking_test.cpp)
 target_link_libraries(palmier_services_still_frame_capture_tests PRIVATE
     Palmier::services
@@ -3477,6 +3479,7 @@ add_executable(palmier_e2e_tests
     "${PROJECT_SOURCE_DIR}/src/services/CaptionExport.cpp"
     # Usable-editor tasks.md task 14, for the identical reason.
     "${PROJECT_SOURCE_DIR}/src/services/StillFrameCapture.cpp"
+    "${PROJECT_SOURCE_DIR}/src/services/PlanarTracker.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/PointTracker.cpp"
     "${PROJECT_SOURCE_DIR}/src/services/LocalizationManager.cpp")
 target_include_directories(palmier_e2e_tests PRIVATE

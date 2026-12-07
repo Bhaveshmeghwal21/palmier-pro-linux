@@ -89,9 +89,18 @@ void writeEffect(JsonWriter& w, const Effect& fx) {
     if (!fx.parameterKeyframes.empty()) {
         w.key("parameterKeyframes");
         w.beginObject();
-        for (const auto& [parameter, keyframes] : fx.parameterKeyframes) {
+        for (const auto& [parameter, track] : fx.parameterKeyframes) {
             w.key(parameter);
-            writeKeyframePoints(w, keyframes);
+            if (track.timeDomain == KeyframeTimeDomain::Timeline) {
+                writeKeyframePoints(w, track.points);
+                continue;
+            }
+            w.beginObject();
+            w.key("timeDomain");
+            w.valueString(std::string{keyframeTimeDomainName(track.timeDomain)});
+            w.key("points");
+            writeKeyframePoints(w, track.points);
+            w.endObject();
         }
         w.endObject();
     }
